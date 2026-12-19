@@ -131,6 +131,9 @@ The pure function is `Lia.latex_completions(text_before_cursor)`, which returns
 `(candidates, token)`; the REPL uses it through a `LineEdit` `CompletionProvider`.
 Tab only completes `\names`; it does not complete Lisp symbols.
 
+In Emacs the same substitution is done by `lia-mode` (see [emacs.md](emacs.md)),
+which also completes Lisp symbols and Julia functions.
+
 ### Previous results
 
 | Var  | Value                                  |

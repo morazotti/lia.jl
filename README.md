@@ -62,6 +62,9 @@ bin/lia --read-eval file.lisp   # allows #. in files (off by default; see docs/r
 bin/lia --server [PORT] # nREPL-like server for editors (see docs/server.md)
 ```
 
+Emacs: `emacs/lia-mode.el` is a major mode with an interactive REPL, completion
+and documentation (see [docs/emacs.md](docs/emacs.md)).
+
 Exit with `:quit`, `(exit)` or Ctrl-D. In a terminal the REPL already has line
 editing (arrows, history, Ctrl-A/E/R), without `rlwrap`, and `\alpha<TAB>`
 becomes `α`. Details in [docs/repl.md](docs/repl.md).
