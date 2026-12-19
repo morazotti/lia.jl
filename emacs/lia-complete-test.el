@@ -202,7 +202,7 @@
         (should (equal (alist-get 'op (car reqs)) "complete"))))))
 
 (ert-deftest lia-complete/failure-is-not-cached ()
-  (let ((lia-complete--cache nil) (lia-client-current (lia-client--make-conn)) (ok nil))
+  (let ((lia-complete--cache nil) (lia-complete--down nil) (lia-complete-backoff 0) (lia-client-current (lia-client--make-conn)) (ok nil))
     (cl-letf (((symbol-function 'lia-client-live-p) (lambda (c) (and c t)))
               ((symbol-function 'lia-client-request-sync)
                (lambda (&rest _)
@@ -253,3 +253,47 @@
         (insert "(foo ") (lia-mode)
         (lia-eldoc-function (lambda (&rest _) (setq called t)))
         (should-not called)))))
+
+(ert-deftest lia-complete/timeout-backs-off-instead-of-blocking-every-key ()
+  (let ((lia-complete--cache nil) (lia-complete--down nil) (calls 0)
+        (lia-client-current (lia-client--make-conn)))
+    (cl-letf (((symbol-function 'lia-client-live-p) (lambda (c) (and c t)))
+              ((symbol-function 'lia-client-request-sync)
+               (lambda (&rest _) (cl-incf calls) (error "Lia: no answer"))))
+      (lia-complete-test--capf "(s")
+      (lia-complete-test--capf "(sq")
+      (lia-complete-test--capf "(sqr")
+      (should (= calls 1))              ; one wait, not three
+      (lia-complete-invalidate)         ; an eval ended: ask again
+      (lia-complete-test--capf "(sqr")
+      (should (= calls 2)))))
+
+(ert-deftest lia-client/sync-timeout-leaves-no-callback ()
+  (let* ((conn (lia-client--make-conn)))
+    (cl-letf (((symbol-function 'lia-client-live-p) (lambda (_c) t))
+              ((symbol-function 'lia-client-send)
+               (lambda (c _r cb) (puthash "7" cb (lia-client-conn-callbacks c)) "7"))
+              ((symbol-function 'accept-process-output) #'ignore))
+      (should-error (lia-client-request-sync conn '((op . "complete")) 0.05))
+      (should (zerop (hash-table-count (lia-client-conn-callbacks conn)))))))
+
+(ert-deftest lia-client/sentinel-never-signals ()
+  "A failing (even quitting) callback does not stop the others nor escape."
+  (let* ((conn (lia-client--make-conn)) (got nil) (inhibit-message t))
+    (puthash "1" (lambda (_r) (error "boom")) (lia-client-conn-callbacks conn))
+    (puthash "2" (lambda (_r) (signal 'quit nil)) (lia-client-conn-callbacks conn))
+    (puthash "3" (lambda (r) (push r got)
+                   ;; registering a request from a callback is fine
+                   (puthash "9" #'ignore (lia-client-conn-callbacks conn)))
+             (lia-client-conn-callbacks conn))
+    (lia-client--sentinel conn nil "connection broken by remote peer\n")
+    (should (= (length got) 1))
+    (should (string-match-p "closed" (alist-get 'err (car got))))))
+
+(ert-deftest lia-eldoc/does-not-resend-while-in-flight ()
+  (let ((lia-complete--doc-cache nil) (lia-complete--doc-pending nil) (sent 0)
+        (conn (lia-client--make-conn)))
+    (cl-letf (((symbol-function 'lia-client-send) (lambda (&rest _) (cl-incf sent))))
+      (lia-complete--doc-async conn "sqrt" #'ignore)
+      (lia-complete--doc-async conn "sqrt" #'ignore)
+      (should (= sent 1)))))

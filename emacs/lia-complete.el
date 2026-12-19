@@ -26,16 +26,30 @@
   "Maximum number of candidates asked of the server."
   :type 'integer :group 'lia)
 
+(defcustom lia-complete-backoff 5
+  "Seconds without asking the server again after a `complete' request timed out.
+A busy server (an eval running) would otherwise block Emacs for
+`lia-complete-timeout' at every keystroke."
+  :type 'number :group 'lia)
+
+(defvar lia-complete--down nil
+  "Cons (CONN . TIME) of the last timeout of a `complete' request.")
+
 (defvar lia-complete--cache nil
   "Cons (CONN . TABLE): TABLE maps a prefix to its candidates (strings).")
 
 (defvar lia-complete--doc-cache nil
   "Cons (CONN . TABLE): TABLE maps a symbol to its `doc' response (alist).")
 
+(defvar lia-complete--doc-pending nil
+  "Symbols with a `doc' request in flight (not asked again meanwhile).")
+
 (defun lia-complete-invalidate (&rest _)
   "Forgets the cached candidates and docs (names may have been defined)."
   (setq lia-complete--cache nil
-        lia-complete--doc-cache nil))
+        lia-complete--doc-cache nil
+        lia-complete--doc-pending nil
+        lia-complete--down nil))      ; an eval ended: the server is free again
 
 (defun lia-complete--conn ()
   "The live connection for this buffer, or nil."
@@ -51,13 +65,16 @@
          (not (string-match-p "\\\\" (buffer-substring-no-properties beg end)))
          (cons beg end))))
 
-(defun lia-complete--candidates (conn prefix)
+(cl-defun lia-complete--candidates (conn prefix)
   "Candidates for PREFIX from CONN (cached); nil if the server does not answer."
   (unless (and lia-complete--cache (eq (car lia-complete--cache) conn))
     (setq lia-complete--cache (cons conn (make-hash-table :test #'equal))))
   (let ((table (cdr lia-complete--cache)))
     (pcase (gethash prefix table 'miss)
       ('miss
+       (when (and lia-complete--down (eq (car lia-complete--down) conn)
+                  (< (- (float-time) (cdr lia-complete--down)) lia-complete-backoff))
+         (cl-return-from lia-complete--candidates nil))
        (condition-case nil
            (let* ((resp (lia-client-request-sync
                          conn `((op . "complete") (prefix . ,prefix)
@@ -70,7 +87,8 @@
                                  items)))
              (puthash prefix cands table)
              cands)
-         (error nil)))
+         (error (setq lia-complete--down (cons conn (float-time)))
+                nil)))
       (cands cands))))
 
 (defun lia-complete--annotation (cand)
@@ -102,7 +120,8 @@
 
 (defun lia-complete--doc-table (conn)
   (unless (and lia-complete--doc-cache (eq (car lia-complete--doc-cache) conn))
-    (setq lia-complete--doc-cache (cons conn (make-hash-table :test #'equal))))
+    (setq lia-complete--doc-pending nil
+          lia-complete--doc-cache (cons conn (make-hash-table :test #'equal))))
   (cdr lia-complete--doc-cache))
 
 (defun lia-complete--doc-async (conn symbol callback)
@@ -111,12 +130,16 @@ otherwise when the server answers (never blocks)."
   (let ((table (lia-complete--doc-table conn)))
     (pcase (gethash symbol table 'miss)
       ('miss
-       (lia-client-send
-        conn `((op . "doc") (symbol . ,symbol))
-        (lambda (r)
-          (when (assq 'found r)
-            (puthash symbol r table)
-            (funcall callback r)))))
+       (unless (member symbol lia-complete--doc-pending)
+         (push symbol lia-complete--doc-pending)
+         (lia-client-send
+          conn `((op . "doc") (symbol . ,symbol))
+          (lambda (r)
+            (when (or (lia-client-done-p r) (assq 'found r))
+              (setq lia-complete--doc-pending (delete symbol lia-complete--doc-pending)))
+            (when (assq 'found r)
+              (puthash symbol r table)
+              (funcall callback r))))))
       (r (funcall callback r)))))
 
 (defun lia-complete--context ()
