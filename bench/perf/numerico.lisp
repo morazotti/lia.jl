@@ -63,3 +63,9 @@
             (setq s (+ s (* (aref a (+ i 1) (+ k 1)) (aref b (+ k 1) (+ j 1))))))
           (setf (aref c (+ i 1) (+ j 1)) s))))
     c))
+
+;; coleta-loop: (loop for i below n collect ...) of 2*(i mod 7); simple loops compile to a comprehension
+(defun coleta-loop-id (n)
+  (loop for i from 0 below n collect (* (rem i 7) 2)))
+(defun coleta-loop-opt (n::Int)
+  (loop for i from 0 below n collect (* (rem i 7) 2)))

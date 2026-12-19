@@ -280,6 +280,39 @@ end
 _loop_final(acc::Vector{Union{}}) = Any[]
 _loop_final(acc) = acc
 
+# result of a comprehension-compiled collect: same typing rules as the accumulator (empty => Any[],
+# a non-concrete element type is re-narrowed to the elements' common type, else Any)
+_loop_comp(v::Vector{T}) where {T} =
+    isempty(v) ? Any[] : isconcretetype(T) ? v : foldl(_loop_push, v; init=Union{}[])
+# the iterable of `for v from A to|below B by S` with a positive step
+function _loop_range(from, lim, by, inclusive::Bool)
+    inclusive && return from:by:lim
+    from isa Integer && lim isa Integer && by isa Integer && return from:by:(lim - 1)
+    Iterators.takewhile(x -> x < lim, Iterators.countfrom(from, by))
+end
+
+# `(loop for v in S|from A to|below B [by N] collect F)`: a comprehension infers the element type
+# and avoids the per-element accumulator rebinding. nothing when the loop is not that shape or F
+# leaves the loop (return), which needs the while form.
+function _loop_comprehension(cs, g::LoopGen)
+    length(cs) == 2 || return nothing
+    f, c = cs
+    c isa LCollect && c.into === nothing || return nothing
+    if f isa LForIn && f.var isa Symbol
+        src = Expr(:call, _R(@__MODULE__, :_seq), compile_form(f.seq, g.env))
+    elseif f isa LForRange && f.limit !== nothing && !f.down && f.limkind in (:to, :below) &&
+           f.by isa Real && f.by > 0
+        src = Expr(:call, _R(@__MODULE__, :_loop_range), compile_form(f.from, g.env),
+                   compile_form(f.limit, g.env), f.by, f.limkind === :to)
+    else
+        return nothing
+    end
+    body = compile_form(c.form, _bind(g.env, [f.var]))
+    g.entry.used[] && return nothing
+    Expr(:call, _R(@__MODULE__, :_loop_comp),
+         Expr(:comprehension, Expr(:generator, body, Expr(:(=), f.var, src))))
+end
+
 # assignments binding the variables of `pat` (declared in g.env) to parts of `src`
 function _ldestruct!(out::Vector{Any}, g::LoopGen, pat, src)
     if pat isa Symbol
@@ -452,7 +485,10 @@ function _loop_expand(a, e::CEnv)
                                               print_str(first(x for x in a if !_islist(x)))))
         push!(g.body, (compile_form(f, g.env) for f in a)...)
     else
-        for c in _loop_parse(Vector{Any}(a))
+        cs = _loop_parse(Vector{Any}(a))
+        fast = _loop_comprehension(cs, g)
+        fast === nothing || return fast
+        for c in cs
             _loop_emit!(c, g)
         end
     end

@@ -45,6 +45,7 @@ end
 
 laco_j(n::Int) = (s = 0; for i in 0:n-1; s += (i % 7) * 2; end; s)
 fib_j(n::Int) = n < 2 ? n : fib_j(n - 1) + fib_j(n - 2)
+coleta_j(n::Int) = [(i % 7) * 2 for i in 0:n-1]
 function soma_aref_j(v::Vector{Float64})
     s = 0.0
     for i in 1:length(v); s += v[i]; end
@@ -104,6 +105,8 @@ for k in ("dotimes", "loop")
     numeric_case!("laco-$k", "N=$N", () -> laco_j(N),
                   () -> lia("laco_$(k)_id")(N), () -> lia("laco_$(k)_opt")(N))
 end
+numeric_case!("coleta-loop", "N=$N", () -> coleta_j(N),
+              () -> lia("coleta_loop_id")(N), () -> lia("coleta_loop_opt")(N))
 numeric_case!("fib", "n=$FIB", () -> fib_j(FIB), () -> lia("fib_id")(FIB), () -> lia("fib_opt")(FIB))
 
 let v = rand(N)

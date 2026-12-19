@@ -87,4 +87,15 @@ using Lia
         @test ev("(reduce + (loop for i from 1 to 100 collect i))") == 5050
         @test ev("(length (loop for i from 1 to 1000 collect (* 2 i)))") == 1000
     end
+
+    @testset "simple collect loops compile to a comprehension, same results" begin
+        @test ev("(loop for i from 0 below 10 by 3 collect i)") == [0, 3, 6, 9]
+        @test ev("(loop for i from 1 to 3 collect (* 1.5 i))") isa Vector{Float64}
+        @test ev("(loop for i from 0.0 below 1.0 by 0.25 collect i)") == [0.0, 0.25, 0.5, 0.75]
+        @test ev("(loop for i from 5 below 2 collect i)") == Any[]
+        r = ev("(loop for x in [1 2 3] collect (if (> x 1) x \"a\"))")
+        @test r == Any["a", 2, 3] && typeof(r) == Vector{Any}
+        @test ev("(loop for x in [] collect x)") == Any[]
+        @test ev("(loop for x in [1 2 3] collect (return 7))") == 7
+    end
 end

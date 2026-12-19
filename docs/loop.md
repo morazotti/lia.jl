@@ -66,7 +66,8 @@ a single kind of accumulation: `collect` and `sum` together are a
 the same type: `(loop for i below 3 collect i)` is a `Vector{Int64}`, and a loop
 over strings gives a `Vector{String}`. If the types differ the result is a
 `Vector{Any}` (in order), and a loop that collects nothing returns an empty
-`Any[]`. The same holds for `collect ... into v` and for several accumulators in
+`Any[]`. A loop with a single `for` (`in`, `across`, or `from`/`to`/`below` counting up) and a
+single default `collect` compiles to a Julia comprehension, with the same result types. The same holds for `collect ... into v` and for several accumulators in
 one loop. Use `narrow` (see [core](core.md)) to get a typed vector out of a
 mixed one.
 
