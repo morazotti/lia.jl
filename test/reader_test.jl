@@ -78,7 +78,7 @@ L(args...) = Expr(:list, args...)
     @testset "quote e quasiquote" begin
         @test rs("'x") == Expr(:quote, :x)
         @test rs("'(a b)") == Expr(:quote, L(:a, :b))
-        @test rs("`(a ,b ,@c)") == Expr(:quasiquote, L(:a, Expr(:unquote, :b), Expr(:unquote_splice, :c)))
+        @test rs("`(a ~b ~@c)") == Expr(:quasiquote, L(:a, Expr(:unquote, :b), Expr(:unquote_splice, :c)))
         @test rs("#'f") === :f
         @test rs("(mapcar #'car xs)") == L(:mapcar, :car, :xs)
         @test_throws ReaderError rs("'")
@@ -131,7 +131,7 @@ L(args...) = Expr(:list, args...)
     end
 
     @testset "print_str and kebab" begin
-        for s in ("(+ 1 (* 2 3))", "[1 2 3]", "'x", "`(a ,b ,@c)", "Plot:plot", "(:: x T)",
+        for s in ("(+ 1 (* 2 3))", "[1 2 3]", "'x", "`(a ~b ~@c)", "Plot:plot", "(:: x T)",
                   ":alpha", "\"a\\nb\"", "#\\a", "#\\Space", "nil", "1.5", "[1 [2]]")
             @test print_str(rs(s)) == s
         end

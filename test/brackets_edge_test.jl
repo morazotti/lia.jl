@@ -53,8 +53,8 @@ using Lia: read_string, ReaderError, print_str
         @test ev("((lambda [x &optional (y 5)] (+ x y)) 1)") == 6
         @test ev("(defun f1 [x y] (* x y)) (f1 3 4)") == 12
         @test ev("(defun f2 [] 1) (f2)") == 1
-        @test ev("(defmacro tw [x] `(+ ,x ,x)) (tw 4)") == 8
-        @test ev("(defmacro tw2 [x &rest r] `(list ,x ,@r)) (length (tw2 1 2 3))") == 3
+        @test ev("(defmacro tw [x] `(+ ~x ~x)) (tw 4)") == 8
+        @test ev("(defmacro tw2 [x &rest r] `(list ~x ~@r)) (length (tw2 1 2 3))") == 3
         @test ev("(defgeneric g1 [x]) (defmethod g1 [x] (+ x 1)) (g1 1)") == 2
         @test ev("(defgeneric g2 (x)) (defmethod g2 ((x Int)) x) (defmethod g2 ((x String)) 0) (g2 4)") == 4
         # mixed old/new syntax (transition)
@@ -66,7 +66,7 @@ using Lia: read_string, ReaderError, print_str
         @test ev("(let [x 1 y 2] (+ x y))") == 3
         @test ev("(let [] 5)") == 5
         @test ev("(let* [x 1 y (+ x 1)] (+ (* 10 x) y))") == 12
-        @test ev("(let [x 1] (let [x 2 y x] y))") == 1       # let is parallel
+        @test ev("(let [x 1] (let [x 2 y x] y))") == 2       # a flat vector is sequential (Clojure)
         @test ev("(let* [x 1 x (+ x 1)] x)") == 2
         @test ev("(let [(x 1) (y 2)] (+ x y))") == 3          # vector of lists
         @test ev("(let [x [1 2]] (length x))") == 2           # a vector as a value
@@ -92,10 +92,10 @@ using Lia: read_string, ReaderError, print_str
     end
 
     @testset "quasiquote and macros" begin
-        @test ev("(let ((x 2)) `[1 ,x 3])") == [1, 2, 3]
-        @test ev("(let ((xs '(2 3))) `[1 ,@xs 4])") == [1, 2, 3, 4]
-        @test ev("(defmacro mk [a b] `[,a ,b]) (mk 1 2)") == [1, 2]
-        @test ev("(defmacro bind1 [n v body] `(let [,n ,v] ,body)) (bind1 q 5 (+ q 1))") == 6
+        @test ev("(let ((x 2)) `[1 ~x 3])") == [1, 2, 3]
+        @test ev("(let ((xs '(2 3))) `[1 ~@xs 4])") == [1, 2, 3, 4]
+        @test ev("(defmacro mk [a b] `[~a ~b]) (mk 1 2)") == [1, 2]
+        @test ev("(defmacro bind1 [n v body] `(let [~n ~v] ~body)) (bind1 q 5 (+ q 1))") == 6
         @test ev("(defmacro lam [] `(lambda [x] (+ x 1))) ((lam) 1)") == 2
         @test ev("'[1 2]") == [1, 2]
         @test ev("(quote [a b])") == [:a, :b]

@@ -302,3 +302,24 @@ end
         close(sock); Lia.close_server(srv); rm(file; force=true)
     end
 end
+
+@testset "server: namespaces per session" begin
+    srv = Lia.start_server(0)
+    s1 = connect(Sockets.localhost, srv.port)
+    s2 = connect(Sockets.localhost, srv.port)
+    try
+        val(r) = [m["value"] for m in r if haskey(m, "value")]
+        # (ns ...) moves the session; the next eval message goes on in that namespace
+        r = _srv_call(s1, Dict("id" => "1", "op" => "eval", "code" => "(ns srv-a) (def v 11)"))
+        @test val(r) == ["srv-a", "v"]
+        @test val(_srv_call(s1, Dict("id" => "2", "op" => "eval", "code" => "v"))) == ["11"]
+        # another session still starts in `user`, and sees the namespace qualified
+        @test val(_srv_call(s2, Dict("id" => "3", "op" => "eval", "code" => "srv-a/v"))) == ["11"]
+        r = _srv_call(s2, Dict("id" => "4", "op" => "eval", "code" => "v"))
+        @test any(haskey(m, "ex") for m in r)
+        # (in-ns) goes back
+        @test val(_srv_call(s1, Dict("id" => "5", "op" => "eval", "code" => "(in-ns 'user) (def v 1) v"))) == ["user", "v", "1"]
+    finally
+        close(s1); close(s2); Lia.close_server(srv)
+    end
+end

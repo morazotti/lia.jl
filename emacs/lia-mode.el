@@ -45,7 +45,10 @@
                 (declaim . 0) (defsetf . 2) (define-setf-expander . 2)
                 (dotimes . 1) (dolist . 1) (while . 1) (multiple-value-bind . 2)
                 (with-open-file . 1) (block . 1) (case . 1) (ecase . 1)
-                (using . 0) (julia-type . 0)))
+                (using . 0) (julia-type . 0)
+                ;; Clojure forms
+                (fn . 1) (loop . 1) (doseq . 1) (for . 1) (match . 1) (if-let . 1) (when-let . 1)
+                (when-not . 1) (if-not . 1) (ns . 1) (def . 1) (defn- . defun)))
   (put (car spec) 'lisp-indent-function
        (if (symbolp (cdr spec)) (get (cdr spec) 'lisp-indent-function) (cdr spec))))
 (put 'defn 'lisp-indent-function 2)
@@ -53,12 +56,14 @@
 (defconst lia-font-lock-keywords
   `((,(concat "(\\(" (regexp-opt '("defn" "defgeneric" "defmethod" "defstruct"
                                   "declaim" "defsetf" "define-setf-expander"
-                                  "defmacro" "defun" "defvar" "defparameter") t)
+                                  "defmacro" "defun" "defvar" "defparameter" "defn-" "def" "ns") t)
               "\\)\\_>[ \t]+\\(\\(?:\\sw\\|\\s_\\)+\\)")
      (1 font-lock-keyword-face) (2 font-lock-function-name-face))
     (,(concat "(" (regexp-opt '("while" "using" "import-julia" "julia-type"
                                 "mapv" "multiple-value-call" "multiple-value-list"
-                                "nth-value" "with-open-file" "return" "->" "->>")
+                                "nth-value" "with-open-file" "return" "->" "->>"
+                                "fn" "loop" "recur" "doseq" "for" "match" "if-let" "when-let"
+                                "if-not" "when-not" "in-ns" "require")
                               t)
               "\\_>")
      1 font-lock-keyword-face)

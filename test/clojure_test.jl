@@ -1,0 +1,138 @@
+using Lia
+
+@testset "Clojure syntax" begin
+    CE = Lia.CompileError
+    ev(src, env=Lia.new_env()) = Lia.eval_string(src, env)
+
+    @testset "defn, fn, def" begin
+        env = Lia.new_env()
+        ev("(defn dobro [x] (* 2 x))", env)
+        @test ev("(dobro 4)", env) == 8
+        ev("(defn soma \"adds\" [a b] (+ a b))", env)
+        @test ev("(soma 1 2)", env) == 3
+        ev("(defn f ([x] (f x 10)) ([x y] (+ x y)))", env)
+        @test ev("(f 1)", env) == 11 && ev("(f 1 2)", env) == 3
+        ev("(defn g [a & r] (+ a (length r)))", env)
+        @test ev("(g 1 2 3 4)", env) == 4
+        @test ev("((fn [x] (+ x 1)) 1)") == 2
+        @test ev("((fn fact [n] (if (<= n 1) 1 (* n (fact (- n 1))))) 5)") == 120
+        ev("(def pi2 6.28)", env)
+        @test ev("pi2", env) == 6.28
+        ev("(def n \"counter\" 3)", env)
+        @test ev("n", env) == 3
+        ev("(defn- hidden [] 1)", env)
+        @test ev("(hidden)", env) == 1
+        @test_throws CE ev("(defn)")
+        @test_throws CE ev("(defn f x x)")
+    end
+
+    @testset "let is sequential" begin
+        @test ev("(let [a 1 b (+ a 1)] (* a b))") == 2
+        @test ev("(let [x 1] (let [x 2 y x] y))") == 2
+        @test ev("(let [(x 1) (y 2)] (+ x y))") == 3     # a vector of lists is still the CL let
+        @test ev("(let ((x 1) (y 2)) (+ x y))") == 3
+    end
+
+    @testset "cond" begin
+        @test ev("(cond (< 2 1) :a (> 2 1) :b :else :c)") === :b
+        @test ev("(cond false 1 :else 2)") == 2
+        @test ev("(cond false 1)") === nothing
+        @test ev("(cond)") === nothing
+        @test_throws CE ev("(cond 1)")
+    end
+
+    @testset "do, when-not, if-not, if-let, when-let" begin
+        @test ev("(do 1 2 3)") == 3
+        @test ev("(when-not false 1 2)") == 2
+        @test ev("(if-not false :a :b)") === :a
+        @test ev("(if-not true :a)") === nothing
+        @test ev("(if-let [x (get {:a 1} :a)] (+ x 1) :none)") == 2
+        @test ev("(if-let [x (get {:a 1} :b)] (+ x 1) :none)") === :none
+        @test ev("(when-let [x 5] (+ x 1))") == 6
+        @test ev("(when-let [x nil] 1)") === nothing
+        @test ev("(do ((i 0 (+ i 1))) ((= i 3) i))") == 3     # the CL iteration is still told apart
+    end
+
+    @testset "get; keywords are not functions" begin
+        @test ev("(get {:a 1} :a)") == 1
+        @test ev("(get {:a 1} :z)") === nothing
+        @test ev("(get {:a 1} :z 7)") == 7
+        @test ev("(get {:a 1} :z :d)") === :d
+        @test ev("(get nil :a)") === nothing
+        @test ev("(get [10 20 30] 2)") == 20          # Julia's index, from 1
+        @test ev("(get [10 20 30] 9 :no)") === :no
+        @test_throws CE ev("(:a {:a 1})")
+        @test_throws CE ev("(get {:a 1})")
+    end
+
+    @testset "setf and aref mutate in place" begin
+        env = Lia.new_env()
+        ev("(def v [1 2 3]) (def m {:a 1})", env)
+        ev("(setf (aref v 1) 10)", env)
+        @test ev("v", env) == [10, 2, 3]
+        ev("(setf (get m :b) 2)", env)
+        @test ev("m", env) == Dict(:a => 1, :b => 2)
+        @test ev("(let [w v] (setf (aref w 2) 20) v)", env) == [10, 20, 3]   # same object
+        @test_throws CE ev("(setf (get m) 1)", env)
+    end
+
+    @testset "loop / recur" begin
+        @test ev("(loop [i 0 acc 1] (if (< i 5) (recur (inc i) (* acc 2)) acc))") == 32
+        @test ev("(loop [i 0] i)") == 0
+        @test ev("(loop [] 7)") == 7
+        @test ev("(loop [i 10 j (* i 2)] (+ i j))") == 30           # sequential bindings
+        @test ev("(loop [a 1 b 2 n 0] (if (< n 3) (recur b a (inc n)) [a b]))") == [2, 1]   # parallel rebinding
+        env = Lia.new_env()
+        ev("(defn fact [n acc] (if (= n 0) acc (recur (- n 1) (* acc n))))", env)
+        @test ev("(fact 20 1)", env) == factorial(20)
+        ev("(defn count-to [n] (loop [i 0] (if (< i n) (recur (inc i)) i)))", env)
+        @test ev("(count-to 1000000)", env) == 1000000          # no stack growth
+        # closures capture a fresh binding per iteration
+        @test ev("(loop [i 0 fs []] (if (< i 3) (recur (inc i) (conj fs (fn [] i))) (map (fn [f] (f)) fs)))") == [0, 1, 2]
+        # recur in fn, one nested inside the other's loop
+        @test ev("((fn [n acc] (if (= n 0) acc (recur (dec n) (+ acc n)))) 4 0)") == 10
+        @test ev("(loop [i 0 s 0] (if (< i 3) (recur (inc i) (+ s (loop [j 0 u 0] (if (< j 3) (recur (inc j) (+ u j)) u)))) s))") == 9
+        @test_throws CE ev("(recur 1)")
+        @test_throws CE ev("(loop [i 0] (recur))")
+        @test_throws CE ev("(loop [i 0] (fn [] (recur 1)))")
+        @test_throws CE ev("(loop [i] i)")
+    end
+
+    @testset "doseq and for" begin
+        @test ev("(let [acc []] (doseq [x [1 2 3]] (push! acc (* x x))) acc)") == [1, 4, 9]
+        @test ev("(let [acc []] (doseq [x [1 2] y [10 20]] (push! acc (+ x y))) acc)") == [11, 21, 12, 22]
+        @test ev("(for [x [1 2 3]] (* x x))") == [1, 4, 9]
+        @test ev("(for [x [1 2 3 4] :when (even? x)] x)") == [2, 4]
+        @test ev("(for [x [1 2] y [10 20]] (+ x y))") == [11, 21, 12, 22]
+        @test ev("(for [x [1 2] y [10 20] z [100 200]] (+ x y z))") == [111, 211, 121, 221, 112, 212, 122, 222]
+        @test_throws CE ev("(for [x] 1)")
+        @test_throws CE ev("(doseq [x] 1)")
+    end
+
+    @testset "reader: ~ and ~@, commas, #_" begin
+        @test ev("(let [x 2 xs [3 4]] `(a ~x ~@xs))") == Lia.read_string("(a 2 3 4)")
+        @test ev("(defmacro tw [x] `(+ ~x ~x)) (tw 4)") == 8
+        @test ev("[1, 2, 3]") == [1, 2, 3]
+        @test ev("{:a 1, :b 2}") == Dict(:a => 1, :b => 2)
+        @test ev("[1 #_ 2 3]") == [1, 3]
+        @test ev("[1 #_[2 3] 4]") == [1, 4]
+        @test ev("(~ 5)") == ~5                            # a bare ~ is the operator
+        @test Lia.print_str(Lia.read_string("`(a ~b ~@c)")) == "`(a ~b ~@c)"
+    end
+
+    @testset "predicates and inc/dec" begin
+        @test ev("(inc 1)") == 2 && ev("(dec 1)") == 0
+        @test ev("(nil? nil)") === true && ev("(nil? 0)") === false
+        @test ev("(zero? 0)") === true && ev("(pos? 1)") === true && ev("(neg? 1)") === false
+        @test ev("(even? 2)") === true && ev("(odd? 2)") === false
+        @test ev("(empty? [])") === true
+        @test ev("(contains? {:a 1} :a)") === true && ev("(contains? {:a 1} :b)") === false
+        @test ev("(some? nil)") === false
+        @test ev("(conj [1 2] 3 4)") == [1, 2, 3, 4]
+        @test ev("(conj nil 1)") == [1]
+        @test ev("(let [v [1]] (conj v 2) v)") == [1]                     # a copy
+        @test ev("(assoc {:a 1} :b 2 :c 3)") == Dict(:a => 1, :b => 2, :c => 3)
+        @test ev("(assoc [1 2 3] 2 20)") == [1, 20, 3]
+        @test ev("(dissoc {:a 1 :b 2} :a)") == Dict(:b => 2)
+    end
+end

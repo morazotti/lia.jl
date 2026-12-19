@@ -1,10 +1,10 @@
 # Lia
 ![a](assets/logo.webp)
-A dialect of **pragmatic Common Lisp** on top of the Julia engine, designed for
+A **Clojure-like** Lisp on top of the Julia engine, designed for
 scientific programming. Lia is a **Lisp-to-Julia compiler**: it reads Lisp
 text, turns it into Julia expressions and lets Julia compile and run them.
 There are no data structures of its own: vectors, matrices and dictionaries are
-Julia's, so the code runs at Julia speed and uses Julia's libraries.
+Julia's (mutable, with Julia's indices), so the code runs at Julia speed and uses Julia's libraries.
 
 > Status: v2. What is left out is listed in [What does not exist in
 > v2](#what-does-not-exist-in-v2).
@@ -66,20 +66,20 @@ Exit with `:quit`, `(exit)` or Ctrl-D. In a terminal the REPL already has line
 editing (arrows, history, Ctrl-A/E/R), without `rlwrap`, and `\alpha<TAB>`
 becomes `α`. Details in [docs/repl.md](docs/repl.md).
 
-An example. Save it as `ciencia.lisp`:
+An example. Save it as `ciencia.lia`:
 
-```lisp
-(defvar *x* [1.0 2.0 3.0 4.0])
-(defparameter *y* (mapv * 2 *x*))        ; broadcasting: 2 .* x
-(format t "~a~%" (dot *x* *y*))          ; 60.0
-(format t "~a~%" (mean *y*))             ; 5.0
+```clojure
+(def x [1.0 2.0 3.0 4.0])
+(def y (mapv * 2 x))                     ; broadcasting: 2 .* x
+(println (dot x y))                      ; 60.0
+(println (mean y))                       ; 5.0
 
-(defun normaliza (v) (mapv / v (norm v)))
-(format t "~a~%" (normaliza [3.0 4.0])) ; [0.6 0.8]
+(defn normaliza [v] (mapv / v (norm v)))
+(println (normaliza [3.0 4.0]))          ; [0.6 0.8]
 
-(let ((m (matrix [[1.0 2.0] [3.0 4.0]])))
-  (setf (aref m 1 1) 10.0)               ; Julia indices, starting at 1
-  (format t "~a~%" (det m)))
+(let [m (matrix [[1.0 2.0] [3.0 4.0]])]
+  (setf (aref m 1 1) 10.0)               ; mutates m; Julia indices, starting at 1
+  (println (det m)))
 ```
 
 There are more programs in `test/programs/`, each with its expected output.
@@ -87,7 +87,7 @@ There are more programs in `test/programs/`, each with its expected output.
 In the REPL:
 
 ```
-lia> (defun dobro (x) (* 2 x))
+lia> (defn dobro [x] (* 2 x))
 dobro
 lia> (dobro 21)
 42
@@ -134,7 +134,7 @@ Scheme and in Julia. There is no `funcall` or `(function f)`: a function is an
 ordinary value, passed around and called by name.
 
 ```lisp
-(defun aplica (f x) (f x))
+(defn aplica [f x] (f x))
 (aplica sin 0.0)          ; no funcall, no #'
 ```
 
@@ -175,32 +175,56 @@ operators (`.+`) in symbols.
 | `#+linux x`, `#-linux x` | reads `x` only if the feature is (not) present |
 | `#.(+ 1 2)` | evaluates while reading: `3` (REPL and `-e` only, see [security](docs/reader.md#-read-eval)) |
 
-`[ ]` is also accepted as a parameter or binding list: `(defun f [x y] ...)`,
-`(let [a 1 b 2] ...)`. `#(...)`, `#nA(...)` and `#c(...)` no longer exist. Other `#`
-dispatches and reader macros (`#{}`, `#_`, `#?`, `^`, `@`, `~`, `~@`) do not
-exist either. Details in [docs/reader.md](docs/reader.md).
+`[ ]` is the parameter and binding list: `(defn f [x y] ...)`, `(let [a 1 b 2] ...)`
+(the old `(defun f (x y) ...)` and `(let ((a 1)) ...)` are still accepted). The comma is
+whitespace, `~x` and `~@x` unquote inside a quasiquote, and `#_ form` discards a form.
+`#(...)`, `#nA(...)` and `#c(...)` no longer exist. Other `#` dispatches and reader macros
+(`#{}`, `#?`, `^`, `@`) do not exist either. Details in [docs/reader.md](docs/reader.md).
 
 ### Forms
 
-`defun`, `defmacro`, `defvar`, `defparameter`, `let`, `let*`, `lambda`, `if`,
-`cond`, `case`, `ecase`, `when`, `unless`, `and`, `or`, `progn`, `prog1`,
-`prog2`, `dotimes`, `dolist`, `while`, `do`, `do*`, `loop`, `block`,
-`return-from`, `values`, `apply`, `incf`, `decf`, `with-open-file`, `->` and
-`->>`. Only `nil` and `false` are falsy (`0` is truthy). The parameter
-list accepts `&optional`, `&rest` and `&key`.
+`def`, `defn`, `fn`, `defmacro`, `let`, `if`, `if-not`, `if-let`, `when`, `when-not`,
+`when-let`, `cond`, `case`, `match`, `and`, `or`, `not`, `do`, `loop`/`recur`, `doseq`, `for`,
+`dotimes`, `while`, `get`, `ns`, `require`, `->` and `->>`. The CL names are still accepted
+(`defun`, `lambda`, `progn`, `defvar`, `defparameter`, `let*`, `dolist`, `do`...), plus `block`,
+`return-from`, `values`, `incf`, `decf`, `prog1`, `with-open-file`. Only `nil` and `false` are falsy
+(`0` is truthy). `cond` and `case` are Clojure's (flat pairs; `:else`), and `let` with a
+vector binds in sequence. The parameter list accepts `&optional`, `&key` and `&rest` (or `&`).
 
-**Pragmatic `setf`**: assigns to variables, array indices and dictionary
-entries, and becomes Julia's `=` or `setindex!`. `defsetf` and `(defun (setf
-name) ...)` add new places.
+```clojure
+(defn fact [n]
+  (loop [i n acc 1]
+    (if (> i 1) (recur (dec i) (* acc i)) acc)))
 
-```lisp
-(setf x 10)
-(setf (aref v 2) 9)
-(setf (gethash :a tabela) 1)
+(cond (< x 0) :neg
+      (= x 0) :zero
+      :else   :pos)
+
+(match [a b]                 ; patterns: literal, symbol (binds), _, (or ...)
+  [0 _]     :first-zero
+  [x (or 1 2)] x
+  :else     :other)
 ```
 
-`(make-hash-table)` and `gethash` are Julia's `Dict` and `get`, and `(:k map
-[default])` looks up a key. See [docs/compiler.md](docs/compiler.md).
+**`setf`** works as in Common Lisp: structures are mutable, and it assigns to variables,
+array indices and dictionary entries in place (Julia's `=` or `setindex!`). `defsetf` and
+`(defn (setf name) ...)` add new places.
+
+```clojure
+(setf x 10)
+(setf (aref v 2) 9)        ; Julia's index: 1 is the first entry
+(setf (get m :a) 1)
+```
+
+`(get m :k [default])` looks up a key in a `Dict` (or an index in a vector); a keyword is not a function,
+so `(:k m)` is not accepted. `(aref v i)` reads the `i`-th entry. Indices are Julia's (from 1) for now.
+See [docs/compiler.md](docs/compiler.md).
+
+### Namespaces
+
+`(ns my.app (:require [my.util :as u :refer [f]]))`, `(in-ns 'x)` and `(require ...)`; `u/f` is the name
+`f` of the namespace `my.util`. A namespace is a Julia module and `require` loads `my/util.lia`.
+Details in [docs/namespaces.md](docs/namespaces.md).
 
 ### Broadcasting
 
@@ -225,7 +249,7 @@ returns a new vector, computed eagerly. Julia's functions (`sum`, `zeros`,
 
 ### Macros
 
-`defmacro` with quasiquote (`` ` ``, `,`, `,@`) and `gensym`, **non-hygienic**,
+`defmacro` with quasiquote (`` ` ``, `~`, `~@`) and `gensym`, **non-hygienic**,
 as in Common Lisp. See [docs/macros.md](docs/macros.md).
 
 ### Control flow, values and dynamic scope
@@ -263,7 +287,8 @@ and restarts (`handler-case`, `handler-bind`, `restart-case`, `define-condition`
 - a debugger: restarts are not offered at a prompt, they are only listed when
   an error is unhandled;
 - handlers and restarts across tasks (a task does not inherit the parent's);
-- Persistent data structures, namespaces and `require`.
+- Persistent data structures (collections are Julia's and mutable);
+- private names (`defn-` is `defn`) and `:import` in `ns`.
 
 What v1 listed and v2 adds: special variables, the condition system and
 restarts, `values`, `defsetf`, `#+`, `#-`, `#.`, files, `loop`, `case`, `block`
@@ -278,6 +303,7 @@ and the user's package environment.
 - [docs/macros.md](docs/macros.md): `defmacro`, quasiquote and `gensym`.
 - [docs/loop.md](docs/loop.md): `loop`, supported and rejected clauses.
 - [docs/conditions.md](docs/conditions.md): conditions, `handler-case`, `handler-bind`, restarts.
+- [docs/namespaces.md](docs/namespaces.md): `ns`, `require`, `u/f` names and where the files are found.
 - [docs/packages.md](docs/packages.md): the user's package environment and `lia--add`.
 - [docs/julia-interop.md](docs/julia-interop.md): calling Julia: `Mod:name`, `import-julia`, keywords, conversions.
 - [docs/types.md](docs/types.md): types, `declare`/`the`/`declaim`, `defmethod`, `eql`, `defstruct`, type stability.

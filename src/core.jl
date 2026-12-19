@@ -275,6 +275,48 @@ minusp(x) = x < 0
 evenp(x) = iseven(x)
 oddp(x) = isodd(x)
 
+# ---- Clojure names ------------------------------------------------------------
+# `x?` is read as the Julia name `x_p` (see kebab_to_snake).
+
+inc(x) = x + one(x)
+dec(x) = x - one(x)
+nil_p(x) = x === nothing
+some_p(x) = x !== nothing
+zero_p(x) = x == 0
+pos_p(x) = x > 0
+neg_p(x) = x < 0
+even_p(x) = iseven(x)
+odd_p(x) = isodd(x)
+empty_p(x) = null(x)
+number_p(x) = x isa Number
+string_p(x) = x isa AbstractString
+keyword_p(x) = x isa Symbol
+vector_p(x) = x isa AbstractVector
+map_p(x) = x isa AbstractDict
+fn_p(x) = x isa Function
+contains_p(m, k) = m isa AbstractDict ? Base.haskey(m, k) : (m isa AbstractVector && k isa Integer && 1 <= k <= Base.length(m))
+count(x) = length(x)
+
+# Non-mutating (they return a copy); `push!`, `setf` and `delete!` mutate in place.
+"(conj coll x ...): a copy of a vector with the elements at the end; of a Dict with the pairs/Pairs added; nil is empty."
+conj(::Nothing, xs...) = Any[xs...]
+conj(v::AbstractVector, xs...) = (w = Base.copy(v); Base.append!(w, xs); w)
+conj(d::AbstractDict, ps...) = (e = Base.copy(d); for p in ps; e[p[1]] = p[2]; end; e)
+"(assoc coll key val ...): a copy of a Dict (or a vector, at a Julia index) with the keys set."
+assoc(::Nothing, k, v, kvs...) = assoc(Dict{Any,Any}(), k, v, kvs...)
+function assoc(m::Union{AbstractDict,AbstractVector}, k, v, kvs...)
+    Base.iseven(Base.length(kvs)) || throw(ArgumentError("assoc: key/value pairs expected"))
+    c = Base.copy(m)
+    c[k] = v
+    for i in 1:2:Base.length(kvs)
+        c[kvs[i]] = kvs[i+1]
+    end
+    c
+end
+"(dissoc dict key ...): a copy of the Dict without the keys."
+dissoc(d::AbstractDict, ks...) = (e = Base.copy(d); for k in ks; Base.delete!(e, k); end; e)
+dissoc(::Nothing, ks...) = nothing
+
 # ---- numbers ----------------------------------------------------------------
 
 @eval $(Symbol("1+"))(x) = x + one(x)
