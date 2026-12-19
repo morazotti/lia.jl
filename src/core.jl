@@ -289,21 +289,28 @@ random(x::AbstractFloat) = x * rand(typeof(x))
 # ---- arrays -----------------------------------------------------------------
 
 """
-(make-array dims [:initial-element x] [:element-type T]): without `:initial-element`,
-zeros of the type (Float64 by default).
+(make-array dims [:initial-element x] [:element-type T]): `:element-type` is honored
+with and without `:initial-element` (the initial element is converted to T).
+Without `:initial-element`: zeros of T for numeric T (Float64 by default), an
+uninitialized array for any other T. With `:initial-element` and no `:element-type`,
+the element type is `typeof(x)`.
 """
 function make_array(dims, kw...)
     isodd(Base.length(kw)) && throw(ArgumentError("make-array: keyword without value"))
-    init, has_init, T = nothing, false, Float64
+    init, has_init, T, has_T = nothing, false, Float64, false
     for i in 1:2:Base.length(kw)
         k, v = kw[i], kw[i+1]
         if k === Symbol("initial-element"); init, has_init = v, true
-        elseif k === Symbol("element-type"); T = v
+        elseif k === Symbol("element-type"); T, has_T = v, true
         else throw(ArgumentError("make-array: unknown keyword $k"))
         end
     end
     d = dims isa Integer ? (dims,) : Tuple(dims)
-    has_init ? fill(init, d...) : zeros(T, d...)
+    if has_init
+        has_T ? fill!(Array{T}(undef, d...), convert(T, init)) : fill(init, d...)
+    else
+        T <: Number ? zeros(T, d...) : Array{T}(undef, d...)
+    end
 end
 
 array_dimensions(a) = collect(size(a))

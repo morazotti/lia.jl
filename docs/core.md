@@ -48,7 +48,10 @@ Conventions:
 
 - `reduce` accepts `:initial-value` and `:from-end`; with no initial value and an
   empty sequence it calls `(f)` (with `+`, that is an error: Julia has no `+()`).
-- `make-array` without `:initial-element` gives zeros (`Float64`, or `:element-type`).
+- `make-array` honors `:element-type` with and without `:initial-element`. Without
+  `:initial-element` it gives zeros (`Float64` by default; an uninitialized array if
+  the type is not numeric, e.g. a struct). With `:initial-element` and no
+  `:element-type` the element type is that of the initial element.
 - `format` understands `~a ~s ~d ~f ~% ~~`; destination `t` prints, `nil` returns the string.
 - `list` builds a form (for macros). For data, use `vector` or `[...]`.
 
