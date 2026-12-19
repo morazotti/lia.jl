@@ -44,6 +44,7 @@ using Lia
     include("loop2_test.jl")
     include("loop2_edge_test.jl")
     include("loop_accumulator_test.jl")
+    include("loop_comprehension_edge_test.jl")
     include("defmethod_edge_test.jl")
     include("defmethod_test.jl")
     include("defmethod_eql_edge_test.jl")
