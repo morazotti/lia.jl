@@ -11,10 +11,10 @@ using REPL
 
 "Global environment of the REPL and the command line (a `user` module)."
 const USER_ENV = Ref{CEnv}()
-user_env() = isassigned(USER_ENV) ? USER_ENV[] : (USER_ENV[] = new_env(Module(:user)))
+user_env() = isassigned(USER_ENV) ? USER_ENV[] : (USER_ENV[] = NAMESPACES[:user] = new_env(Module(:user)))
 
 "Discards the global environment; the next use creates a new one."
-reset_env!() = (USER_ENV[] = new_env(Module(:user)))
+reset_env!() = (USER_ENV[] = NAMESPACES[:user] = new_env(Module(:user)))
 
 """
     input_complete(text) -> Bool
@@ -54,7 +54,13 @@ function _record_error!(env::CEnv, e)
     _set_var!(env, _REPL_VARS[4], e)
 end
 
-"Evaluates the text (one or more forms) in the REPL: prints each result, stores *1/*e."
+# "λia> " in `user`, "λia my.app> " in another namespace
+function _prompt(env::CEnv)
+    n = ns_name(env)
+    haskey(NAMESPACES, n) && n !== :user ? string("λia ", n, "> ") : "λia> "
+end
+
+"Evaluates the text (one or more forms) in the REPL: prints each result, stores *1/*e. Returns the environment (an `ns` form changes it)."
 _repl_eval(text::AbstractString, out::IO, err::IO, env::CEnv) =
     with_interactive_read_eval(() -> _repl_eval_(text, out, err, env))
 
@@ -63,15 +69,16 @@ function _repl_eval_(text::AbstractString, out::IO, err::IO, env::CEnv)
     while true
         try
             f = read_form(r; eof_error=false, eof_value=EOF_MARK)
-            f === EOF_MARK && return
+            f === EOF_MARK && return env
             v = eval_form(f, env)
             _push_result!(env, v)
             println(out, Base.invokelatest(print_str, v))
+            env = next_env(f, env)
         catch e
             e isa InterruptException && rethrow()
             println(err, error_message(e))
             _record_error!(env, e)
-            e isa ReaderError && return   # the reader does not recover in the middle of a form
+            e isa ReaderError && return env   # the reader does not recover in the middle of a form
         end
     end
 end
@@ -107,11 +114,11 @@ function repl(input::IO=stdin, out::IO=stdout; err::IO=out, prompt::Bool=true,
     buf = ""
     while true
         if prompt
-            print(out, isempty(buf) ? "λia> " : "   ...> ")
+            print(out, isempty(buf) ? _prompt(env) : "   ...> ")
             flush(out)
         end
         if eof(input)
-            isempty(buf) || _repl_eval(buf, out, err, env)   # ends in the middle of a form
+            isempty(buf) || (env = _repl_eval(buf, out, err, env))   # ends in the middle of a form
             prompt && println(out)
             break
         end
@@ -124,7 +131,7 @@ function repl(input::IO=stdin, out::IO=stdout; err::IO=out, prompt::Bool=true,
         strip(buf) in QUIT_INPUTS && break
         input_complete(buf) || continue
         push!(hist, buf)
-        _repl_eval(buf, out, err, env)
+        env = _repl_eval(buf, out, err, env)
         buf = ""
     end
     history && _save_history(hist)
@@ -211,7 +218,7 @@ function repl_tty(; history::Bool=true, env::CEnv=user_env())
         _remember!(text)
         REPL.history_reset_state(hp)
         try
-            _repl_eval(text, stdout, stdout, env)
+            env = _repl_eval(text, stdout, stdout, env)
         catch e
             e isa InterruptException || rethrow()
             println(stdout, "^C")   # Ctrl-C during the eval: back to the prompt
@@ -312,6 +319,7 @@ function main(args::AbstractVector{<:AbstractString}=ARGS)
             with_interactive_read_eval() do
                 while (f = read_form(r; eof_error=false, eof_value=EOF_MARK)) !== EOF_MARK
                     println(Base.invokelatest(print_str, eval_form(f, env)))
+                    env = next_env(f, env)
                 end
             end
         catch e

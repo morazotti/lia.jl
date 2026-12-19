@@ -14,7 +14,7 @@ using Lia
         @test ev("((lambda [x y] (+ x y)) 1 2)") == 3
         @test ev("((lambda [x &optional (y 10)] (+ x y)) 1)") == 11
         @test evs("(defun f [x y] (* x y)) (f 3 4)") == 12
-        @test evs("(defmacro twice [x] `(+ ,x ,x)) (twice 4)") == 8
+        @test evs("(defmacro twice [x] `(+ ~x ~x)) (twice 4)") == 8
         @test evs("(defgeneric g [x]) (defmethod g [(x Int)] (+ x 1)) (g 1)") == 2
         @test ev("(let [x 1 y 2] (+ x y))") == 3
         @test ev("(let* [x 1 y (+ x 1)] (* x y))") == 2
@@ -53,11 +53,11 @@ using Lia
     end
 
     @testset "cond" begin
-        @test ev("(cond ((< 2 1) :a) ((> 2 1) :b) (t :c))") === :b
-        @test ev("(cond (nil 1) (t 2))") == 2
-        @test ev("(cond (nil 1))") === nothing
-        @test ev("(cond (5) (t 2))") == 5
-        @test ev("(cond ((< 1 0) 1) (true 1 2))") == 2
+        @test ev("(cond (< 2 1) :a (> 2 1) :b :else :c)") === :b
+        @test ev("(cond nil 1 t 2)") == 2
+        @test ev("(cond nil 1)") === nothing
+        @test ev("(cond 5 :five :else 2)") === :five
+        @test ev("(cond (< 1 0) 1 true 2)") == 2
     end
 
     @testset "let / let*" begin
@@ -124,10 +124,10 @@ using Lia
     @testset "hash / dict / keyword" begin
         @test ev("(gethash :x (make-hash-table))") === nothing
         @test ev("(gethash :x (make-hash-table) 7)") == 7
-        @test ev("(:a {:a 1})") == 1
-        @test ev("(:z {:a 1})") === nothing
-        @test ev("(:z {:a 1} 0)") == 0
-        @test ev("(let ((m {:k 3})) (:k m))") == 3
+        @test ev("(get {:a 1} :a)") == 1
+        @test ev("(get {:a 1} :z)") === nothing
+        @test ev("(get {:a 1} :z 0)") == 0
+        @test ev("(let ((m {:k 3})) (get m :k))") == 3
         @test_throws Lia.CompileError ev("(:a)")
     end
 
@@ -142,31 +142,31 @@ using Lia
     @testset "macros" begin
         env = Lia.new_env()
         e(s) = Lia.eval_string(s, env)
-        e("(defmacro my-unless (c &rest body) `(if ,c nil (progn ,@body)))")
+        e("(defmacro my-unless (c &rest body) `(if ~c nil (progn ~@body)))")
         @test e("(my-unless false 1 2)") == 2
         @test e("(my-unless true 1 2)") === nothing
-        e("(defmacro swap (a b) (let ((tmp (gensym \"tmp\"))) `(let ((,tmp ,a)) (setf ,a ,b) (setf ,b ,tmp))))")
+        e("(defmacro swap (a b) (let ((tmp (gensym \"tmp\"))) `(let ((~tmp ~a)) (setf ~a ~b) (setf ~b ~tmp))))")
         @test e("(let ((x 1) (y 2)) (swap x y) [x y])") == [2, 1]
         # macros use functions defined earlier
         e("(defun dobra (x) (* 2 x))")
         e("(defmacro dobrado (x) (dobra x))")
         @test e("(dobrado 21)") == 42
         # macro of macro
-        e("(defmacro meu-when (c &rest b) `(my-unless (not ,c) ,@b))")
+        e("(defmacro meu-when (c &rest b) `(my-unless (not ~c) ~@b))")
         @test e("(meu-when true 7)") == 7
         # unhygienic: the macro captures the name
-        e("(defmacro capt (x) `(let ((v 100)) (+ v ,x)))")
+        e("(defmacro capt (x) `(let ((v 100)) (+ v ~x)))")
         @test e("(let ((v 1)) (capt v))") == 200
         # local name shadows the macro
         @test e("(let ((my-unless (lambda (a b c) :local))) (my-unless 1 2 3))") === :local
         @test Lia.macroexpand_form(read_string("(my-unless a b)"), env) isa Expr
         @test_throws Lia.CompileError e("(swap 1)")
         # nested quasiquote and vector
-        @test e("`[1 ,(+ 1 1)]") == [1, 2]
-        @test e("`(a ,(+ 1 2))") == read_string("(a 3)")
-        @test e("`(a ,@[1 2] b)") == read_string("(a 1 2 b)")
-        @test e("`(a `(b ,(c ,(+ 1 2))))") == read_string("(a `(b ,(c 3)))")
-        @test_throws Lia.CompileError e(",x")
+        @test e("`[1 ~(+ 1 1)]") == [1, 2]
+        @test e("`(a ~(+ 1 2))") == read_string("(a 3)")
+        @test e("`(a ~@[1 2] b)") == read_string("(a 1 2 b)")
+        @test e("`(a `(b ~(c ~(+ 1 2))))") == read_string("(a `(b ~(c 3)))")
+        @test_throws Lia.CompileError e("~x")
     end
 
     @testset "loops, capture and shadowing" begin

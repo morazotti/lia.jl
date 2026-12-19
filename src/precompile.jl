@@ -10,8 +10,8 @@ module Warmup end
 @setup_workload begin
     programa = """
     (defvar *n* 3)
-    (defun f (x) "dobra" (let ((y (* x 2))) (cond ((> y 3) y) (t 0))))
-    (defmacro unless2 (c &rest body) `(if ,c nil (progn ,@body)))
+    (defun f (x) "dobra" (let ((y (* x 2))) (cond (> y 3) y :else 0)))
+    (defmacro unless2 (c &rest body) `(if ~c nil (progn ~@body)))
     (defstruct ponto x y)
     (defmethod area ((p ponto)) (* (ponto-x p) (ponto-y p)))
     (let ((v (mapcar #'f '(1 2 3))) (m (make-hash-table)))

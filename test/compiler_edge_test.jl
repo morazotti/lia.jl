@@ -33,7 +33,7 @@ using Lia
         @test ev("(let ((x 1) (x 2)) x)") == 2   # repeated: the last one wins
         @test ev("(let* ((x 1) (x (+ x 1))) x)") == 2
         @test ev("(let (a b) [a b])") == [nothing, nothing]
-        @test ev("(cond (1))") == 1
+        @test ev("(cond 1 1)") == 1
         @test ev("(and nil (error \"nunca\"))") === nothing
         @test ev("(or 1 (error \"nunca\"))") == 1
         @test ev("(if nil (error \"nunca\") 2)") == 2
@@ -96,28 +96,28 @@ using Lia
         # redefined macro applies to subsequent forms
         e("(defmacro mm (x) x)")
         @test e("(mm 1)") == 1
-        e("(defmacro mm (x) `(+ ,x 10))")
+        e("(defmacro mm (x) `(+ ~x 10))")
         @test e("(mm 1)") == 11
         # macro inside a defun defined earlier
         e("(defun usa () (mm 5))")
         @test e("(usa)") == 15
         # macro that generates defun
-        e("(defmacro defdobra (n) `(defun ,n (x) (* 2 x)))")
+        e("(defmacro defdobra (n) `(defun ~n (x) (* 2 x)))")
         e("(defdobra d2)")
         @test e("(d2 4)") == 8
         # &optional/&rest in macro
-        e("(defmacro soma (&rest xs) `(+ ,@xs))")
+        e("(defmacro soma (&rest xs) `(+ ~@xs))")
         @test e("(soma 1 2 3)") == 6
     end
 
     @testset "quasiquote: edge cases" begin
-        @test ev("`(a ,@nil b)") == read_string("(a b)")
-        @test ev("`(a ,@'() b)") == read_string("(a b)")
-        @test ev("`(,@'(1 2) ,@'(3))") == read_string("(1 2 3)")
+        @test ev("`(a ~@nil b)") == read_string("(a b)")
+        @test ev("`(a ~@'() b)") == read_string("(a b)")
+        @test ev("`(~@'(1 2) ~@'(3))") == read_string("(1 2 3)")
         @test ev("`x") === :x && ev("`5") == 5
-        @test ev("`(,(+ 1 1))") == read_string("(2)")
-        @test_throws CE ev(",x")
-        @test_throws CE ev(",@x")
+        @test ev("`(~(+ 1 1))") == read_string("(2)")
+        @test_throws CE ev("~x")
+        @test_throws CE ev("~@x")
     end
 
     @testset "arrays and Dict" begin
@@ -125,9 +125,9 @@ using Lia
         @test size(ev("(reshape [1 5 3 7 2 6 4 8] 2 2 2)")) == (2, 2, 2)
         @test ev("[]") == []
         @test ev("{}") == Dict()
-        @test ev("(let ((m {:a {:b 1}})) (:b (:a m)))") == 1
-        @test ev("(:a {:a nil} 9)") === nothing   # key present with nil
-        @test ev("(:a {} (+ 1 2))") == 3
+        @test ev("(let ((m {:a {:b 1}})) (get (get m :a) :b))") == 1
+        @test ev("(get {:a nil} :a 9)") === nothing   # key present with nil
+        @test ev("(get {} :a (+ 1 2))") == 3
         @test ev("{(+ 1 1) :dois}") == Dict(2 => :dois)
         @test ev("(gethash \"k\" (let ((h (make-hash-table))) (setf (gethash \"k\" h) 3) h))") == 3
     end
@@ -153,7 +153,7 @@ end
     ev("(defun g (&key (a 1) (b 2)) (list a b))", env)
     ev("(defun k (&key (my-opt 1)) my-opt)", env)
     ev("(defun h (x &optional (y 0) &key (z 0)) (list x y z))", env)
-    ev("(defmacro m (&rest r) `(list ,@r))", env)
+    ev("(defmacro m (&rest r) `(list ~@r))", env)
 
     @testset "suffix form" begin
         @test ev("(sort [3 1 2] :rev nil)") == [1, 2, 3]

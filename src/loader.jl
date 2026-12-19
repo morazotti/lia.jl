@@ -48,6 +48,7 @@ function load_string(src::AbstractString, env::CEnv=new_env())
         f = read_file_form(r)
         f === EOF_MARK && return v
         v = eval_form(f, env)
+        env = next_env(f, env)
     end
 end
 
@@ -124,6 +125,7 @@ function _run_file(path::AbstractString, env::CEnv)
                 f === EOF_MARK && return nothing
                 eval_form(f, env)
                 record_definition!(env, f, real, line, col)
+                env = next_env(f, env)
             catch e
                 e isa InterruptException && rethrow()
                 throw(FileError(e isa ReaderError ? string(path, ":", e.line, ":", e.col) : string(path, ":", line), e))

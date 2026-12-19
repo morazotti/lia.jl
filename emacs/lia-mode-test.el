@@ -133,3 +133,117 @@
         (goto-char 3)
         (lia-eval-defun)
         (should (equal (caar sent) "(def x 1)"))))))
+
+(ert-deftest lia-mode/inline-result-overlay ()
+  (lia-test--with "(+ 1 2)"
+    (lia--show-inline (current-buffer) (point-max) "3" 'lia-eval-inline-face)
+    (should (string-match-p "=> 3" (overlay-get lia--inline-overlay 'after-string)))
+    (goto-char (point-max)) (insert "x")
+    (should-not (overlay-buffer lia--inline-overlay))))
+
+(ert-deftest lia-mode/error-buffer-navigates-to-line ()
+  (let ((file (make-temp-file "lia-err" nil ".lia" "(a)\n(b)\n(boom)\n")))
+    (unwind-protect
+        (progn
+          (when (get-buffer lia-error-buffer-name) (kill-buffer lia-error-buffer-name))
+          (with-current-buffer (lia--report-error `((ex . "boom!") (file . ,file) (line . 3) (column . 1)))
+            (goto-char (point-min))
+            (compilation-next-error 0)
+            (let ((msg (get-text-property (point) 'compilation-message)))
+              (should msg))
+            (compile-goto-error)
+            (should (equal (file-truename buffer-file-name) (file-truename file)))
+            (should (= (line-number-at-pos) 3))))
+      (delete-file file))))
+
+(ert-deftest lia-mode/interrupt-sends-last-pending-id ()
+  (let ((lia--pending-evals '("7" "5")) sent)
+    (cl-letf (((symbol-function 'lia-client-ensure) (lambda () 'conn))
+              ((symbol-function 'lia-client-interrupt) (lambda (c id) (push (list c id) sent))))
+      (lia-interrupt)
+      (should (equal sent '((conn "7")))))))
+
+;; ---- with a real server ------------------------------------------------------
+
+(defconst lia-mode-test--root
+  (expand-file-name ".." (file-name-directory (or load-file-name buffer-file-name))))
+
+(defun lia-mode-test--wait (pred &optional seconds)
+  (let ((deadline (+ (float-time) (or seconds 120))))
+    (while (and (not (funcall pred)) (< (float-time) deadline))
+      (accept-process-output nil 0.1))
+    (funcall pred)))
+
+(defmacro lia-mode-test--with-server (&rest body)
+  "Runs BODY with a real `lia --server' jacked in (`lia-client-current')."
+  `(let* ((lia-program (expand-file-name "bin/lia" lia-mode-test--root))
+          (lia-repl-history-file nil)
+          (default-directory lia-mode-test--root)
+          (lia--pending-evals nil)
+          (conn nil)
+          (proc (lia-jack-in (lambda (c) (setq conn c)))))
+     (unwind-protect
+         (progn (should (lia-mode-test--wait (lambda () conn)))
+                ,@body)
+       (if conn (lia-client-close conn) (interrupt-process proc))
+       (unless (lia-mode-test--wait (lambda () (not (process-live-p proc))) 5)
+         (interrupt-process proc)
+         (lia-mode-test--wait (lambda () (not (process-live-p proc))) 5))
+       (when (process-live-p proc)
+         (delete-process proc)
+         (ignore-errors (delete-file (expand-file-name ".lia-port" lia-mode-test--root))))
+       (when (get-buffer lia-repl-buffer-name)
+         (let ((kill-buffer-query-functions nil)) (kill-buffer lia-repl-buffer-name))))))
+
+(ert-deftest lia-mode/server-region-multiple-forms-inline ()
+  (skip-unless (executable-find "julia"))
+  (lia-mode-test--with-server
+   (lia-test--with "(defvar a 40)\n(defvar b 2)\n(+ a b)"
+     (lia-eval-region (point-min) (point-max))
+     (should (lia-mode-test--wait (lambda () (null lia--pending-evals)) 60))
+     (should (overlayp lia--inline-overlay))
+     (should (string-match-p "=> 42" (overlay-get lia--inline-overlay 'after-string)))
+     (should (= (overlay-start lia--inline-overlay) (point-max))))))
+
+(ert-deftest lia-mode/server-error-in-file-goes-to-source-line ()
+  (skip-unless (executable-find "julia"))
+  (let ((file (make-temp-file "lia-err" nil ".lia" "(defvar ok 1)\n\n(defvar y 2)\n  (boom-undefined 1)\n")))
+    (unwind-protect
+        (lia-mode-test--with-server
+         (when (get-buffer lia-error-buffer-name) (kill-buffer lia-error-buffer-name))
+         (with-current-buffer (find-file-noselect file)
+           (lia-eval-region (point-min) (point-max))
+           (should (lia-mode-test--wait (lambda () (get-buffer lia-error-buffer-name)) 60))
+           (should (lia-mode-test--wait (lambda () (null lia--pending-evals)) 10))
+           (should (overlayp lia--inline-overlay))
+           (with-current-buffer lia-error-buffer-name
+             (goto-char (point-min))
+             (should (re-search-forward ":4:3: " nil t))
+             (beginning-of-line)
+             (compile-goto-error))
+           (should (equal (file-truename buffer-file-name) (file-truename file)))
+           (should (= (line-number-at-pos) 4))))
+      (dolist (b (list (get-file-buffer file))) (when b (with-current-buffer b (set-buffer-modified-p nil)) (kill-buffer b)))
+      (delete-file file))))
+
+(ert-deftest lia-mode/server-error-in-non-file-buffer-has-no-location ()
+  (skip-unless (executable-find "julia"))
+  (lia-mode-test--with-server
+   (when (get-buffer lia-error-buffer-name) (kill-buffer lia-error-buffer-name))
+   (lia-test--with "(defvar z 1)\n(nao-existe-xyz 2)"
+     (lia-eval-region (point-min) (point-max))
+     (should (lia-mode-test--wait (lambda () (get-buffer lia-error-buffer-name)) 60))
+     (should (lia-mode-test--wait (lambda () (null lia--pending-evals)) 10))
+     (should (string-match-p "=> " (overlay-get lia--inline-overlay 'after-string)))
+     (with-current-buffer lia-error-buffer-name
+       (should-not (string-match-p "^[^ \n]+:[0-9]+:[0-9]+: " (buffer-string)))))))
+
+(ert-deftest lia-mode/server-interrupt ()
+  (skip-unless (executable-find "julia"))
+  (lia-mode-test--with-server
+   (lia-test--with "(sleep 30)"
+     (lia-eval-region (point-min) (point-max))
+     (should (lia-mode-test--wait (lambda () lia--pending-evals) 5))
+     (sleep-for 1)
+     (lia-interrupt)
+     (should (lia-mode-test--wait (lambda () (null lia--pending-evals)) 10)))))

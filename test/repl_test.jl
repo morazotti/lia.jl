@@ -33,7 +33,7 @@ end
     @test occursin("Read error", out) && endswith(out, "9\n")
 
     # state persists between inputs (macro, defvar) — World Age
-    @test _repl_run("(defmacro m (x) `(+ ,x 1))\n(m 4)\n") |> endswith("5\n")
+    @test _repl_run("(defmacro m (x) `(+ ~x 1))\n(m 4)\n") |> endswith("5\n")
     @test endswith(_repl_run("(defvar z 3)\n(setf z 4)\nz\n"), "4\n")
 
     # prompt

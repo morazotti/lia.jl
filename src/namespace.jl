@@ -1,155 +1,201 @@
-# namespaces and end-to-end eval: string -> form -> AST -> Expr -> value.
+# namespaces: `(ns my.app (:require [my.util :as u :refer [f]]))`, `(in-ns 'x)`, `(require ...)`
+# and qualified symbols `u/f`.
 #
-# Each namespace is a Julia module (without Base) plus the analyzer's Env, whose
-# globals are the defined vars. Simple resolution: unqualified names only.
+# A namespace is a Julia module of its own (with the core imported) and its `CEnv`. Names
+# defined in it (`def`, `defn`, `defmacro`...) live in the module; another namespace sees them
+# as `ns/name`, through an alias (`:as`) or the full name, or unqualified after `:refer`.
+# `(require 'a.b)` runs the file `a/b.lia` (or `.lisp`) the first time: it is searched in
+# `LIA_PATH` (a list separated by `:`), and from the folder of the file that is loading up to the
+# root, also in each `src/`, then the working directory and its `src/`. Dashes in the name become
+# underscores in the file name (`my-app.core` is `my_app/core.lia`).
+#
+# The top-level loops (REPL, files, server, eval_string) call `next_env` after a form, so that
+# an `ns` or `in-ns` form changes the namespace the next forms are compiled in. An `ns` inside
+# another form (`do`, `let`) creates the namespace but does not switch to it.
+#
+# Not supported yet: `:import`, prefix lists in `:require`, private names (`defn-` is public),
+# syntax-quote qualification (macros are non-hygienic: write `my.util/helper` in a macro that
+# is used from another namespace), `lia compile` of files with `ns`.
 
-mutable struct Namespace
-    name::Sym
-    mod::Module
-    env::Env
+"The namespaces: name -> environment (a module of its own)."
+const NAMESPACES = Dict{Symbol,CEnv}()
+"Aliases (`:as`) of each namespace's module: alias -> namespace name."
+const NS_ALIASES = Dict{Module,Dict{Symbol,Symbol}}()
+
+"The environment of the namespace `name`, created (with the core) if it does not exist."
+ns_env(name::Symbol) = get!(() -> new_env(Module(name)), NAMESPACES, name)
+
+"Name of the namespace whose environment is `env`."
+function ns_name(env::CEnv)
+    for (n, e) in NAMESPACES
+        e.mod === env.mod && return n
+    end
+    nameof(env.mod)
 end
 
-const NAMESPACES = Dict{Sym,Namespace}()
-const CURRENT_NS = Ref{Namespace}()
+# ---- qualified symbols --------------------------------------------------------------
 
-# Minimal runtime functions visible in every namespace, until clojure.core exists.
-_numfold(op, init) = (xs...) -> isempty(xs) ? init : foldl(op, xs)
-_cmpchain(op) = (xs...) -> all(i -> op(xs[i], xs[i+1]), 1:length(xs)-1)
-
-const BUILTINS = Pair{String,Any}[
-    "+" => _numfold(+, 0),
-    "*" => _numfold(*, 1),
-    "-" => (x, xs...) -> isempty(xs) ? -x : foldl(-, xs; init=x),
-    "/" => (x, xs...) -> isempty(xs) ? 1 // 1 * inv(x) : foldl(/, xs; init=x),
-    "<" => _cmpchain(<), ">" => _cmpchain(>),
-    "<=" => _cmpchain(<=), ">=" => _cmpchain(>=),
-    "=" => _cmpchain(==),
-    "inc" => x -> x + 1, "dec" => x -> x - 1,
-    "not" => x -> !truthy(x),
-    "gensym" => (p="G__",) -> Sym(string(p, (_gensym_counter[] += 1))),
-    "range" => range_, "map" => map_, "filter" => filter_, "reduce" => reduce_,
-    "into" => into, "reduced" => reduced, "reduced?" => reduced_p, "count" => count,
-    "list" => (xs...) -> list(xs...),
-    "vector" => (xs...) -> vector(xs...),
-    "str" => (xs...) -> join((x === nothing ? "" : x isa AbstractString ? x : print_str(x) for x in xs)),
-    "println" => (xs...) -> (println(join((x isa AbstractString ? x : print_str(x) for x in xs), " ")); nothing),
-]
-
-# Initial value of *print-length* in new namespaces: nil, except in the REPL.
-const DEFAULT_PRINT_LENGTH = Ref{Any}(nothing)
-
-function _install_builtins!(ns::Namespace)
-    ns.env.mod[] = ns.mod
-    env = ns.env
-    for (n, f) in [BUILTINS; collect(CORE);
-                   "macroexpand-1" => (f -> macroexpand_1(f, env));
-                   "macroexpand" => (f -> macroexpand(f, env))]
-        Core.eval(ns.mod, Expr(:global, Expr(:(=), Symbol(n), f)))
-        push!(ns.env.globals, Sym(n))
-    end
-    for (n, v) in ("*print-length*" => DEFAULT_PRINT_LENGTH[], "*print-level*" => nothing)
-        Core.eval(ns.mod, Expr(:global, Expr(:(=), Symbol(n), v)))
-        push!(ns.env.globals, Sym(n))
-    end
-    _load_core_cljl!(ns)
+# `a.b/f` -> (environment of a.b, :f), or nothing if `sym` is not qualified.
+function _qualified(sym::Symbol, env::CEnv)
+    s = String(sym)
+    i = findlast('/', s)
+    (i === nothing || i == 1 || i == lastindex(s)) && return nothing
+    alias, name = Symbol(s[1:prevind(s, i)]), Symbol(s[nextind(s, i):end])
+    full = get(get(NS_ALIASES, env.mod, Dict{Symbol,Symbol}()), alias, alias)
+    target = get(NAMESPACES, full, nothing)
+    target === nothing && throw(CompileError("no such namespace: $alias (in $(s))" *
+        (full === alias ? "; use (require '$alias) or (ns ... (:require [$alias])) first" : "")))
+    target, name
 end
 
-# core.cljl is read once; each new namespace compiles the forms into itself
-# (syntax-quote macros qualify with the ns's own name).
-const CORE_CLJL = joinpath(@__DIR__, "core.cljl")
-const CORE_FORMS = Ref{Vector{Any}}()
+# ---- finding and loading files ------------------------------------------------------------
 
-function _load_core_cljl!(ns::Namespace)
-    isassigned(CORE_FORMS) || (CORE_FORMS[] = read_all(read(CORE_CLJL, String)))
-    for f in CORE_FORMS[]
-        eval_form(f, ns.mod, ns.env)
+function _ns_roots()
+    roots = String[split(get(ENV, "LIA_PATH", ""), ':'; keepempty=false)...]
+    if !isempty(LOADING)
+        d = dirname(LOADING[end])
+        while true
+            push!(roots, d, joinpath(d, "src"))
+            nd = dirname(d)
+            nd == d && break
+            d = nd
+        end
     end
+    push!(roots, pwd(), joinpath(pwd(), "src"))
+    unique(roots)
 end
 
-"Namespace named `name`, created (with the builtins) if it does not exist yet."
-function create_ns(name::Sym)
-    Base.get!(NAMESPACES, name) do
-        ns = Namespace(name, new_namespace(Symbol(_qname(name.ns, name.name))), Env(; ns=name))
-        _install_builtins!(ns)
-        ns
+function _ns_file(lib::Symbol)
+    rel = replace(String(lib), '.' => '/')
+    for r in unique([replace(rel, '-' => '_'), rel])
+        p = find_source(r; dirs=_ns_roots())
+        p === nothing || return p
     end
-end
-create_ns(name::AbstractString) = create_ns(Sym(name))
-
-find_ns(name::Sym) = Base.get(NAMESPACES, name, nothing)
-
-"Current namespace (`user` by default)."
-current_ns() = isassigned(CURRENT_NS) ? CURRENT_NS[] : (CURRENT_NS[] = create_ns("user"))
-
-"Switches the current namespace, creating it if needed."
-in_ns(name::Sym) = (CURRENT_NS[] = create_ns(name))
-in_ns(name::AbstractString) = in_ns(Sym(name))
-
-"Clears the namespace registry (for tests and the REPL)."
-function reset_namespaces!()
-    empty!(NAMESPACES)
-    CURRENT_NS[] = create_ns("user")
     nothing
 end
 
-# (in-ns 'foo) and (ns foo ...) change the current namespace; the rest of `ns`
-# (:require etc.) is ignored for now. Returns (is_ns, value).
-function _ns_form(form)
-    form isa PList && length(form) >= 2 || return false, nothing
-    h = form.items[1]
-    h isa Sym && h.ns === nothing || return false, nothing
-    arg = form.items[2]
-    arg isa WithMeta && (arg = arg.form)
-    if h.name == "in-ns"
-        q = arg
-        q isa PList && length(q) == 2 && q.items[1] == Sym("quote") && (q = q.items[2])
-        q isa Sym || throw(AnalyzerError("in-ns expects a quoted symbol"))
-        return true, in_ns(q).name
-    elseif h.name == "ns"
-        arg isa Sym || throw(AnalyzerError("ns expects a symbol as the name"))
-        return true, in_ns(arg).name
+# Loads the namespace `lib` (once, unless `reload`) and returns its environment.
+function _require_lib(lib::Symbol; reload::Bool=false)
+    haskey(NAMESPACES, lib) && !reload && return NAMESPACES[lib]
+    path = _ns_file(lib)
+    path === nothing && throw(CompileError(
+        "require: cannot find namespace $lib (looked for $(replace(String(lib), '.' => '/')).lia in $(join(_ns_roots(), ", ")))"))
+    real = realpath(path)
+    if real in LOADING
+        throw(CompileError("require: cycle: $(basename(real)) is being loaded"))
     end
-    false, nothing
-end
-
-"""
-    eval_form(form, ns::Namespace) -> value
-
-Evaluates a read form in the given namespace, handling `in-ns` and `ns`.
-"""
-function eval_form(form, ns::Namespace)
-    isns, v = _ns_form(form)
-    isns && return v
-    eval_form(form, ns.mod, ns.env)
-end
-
-"""
-    eval_string(s) -> value
-
-Reads and evaluates all forms of `s` in the current namespace (which `in-ns`/`ns`
-may change midway); returns the value of the last one (nil if empty). Vars created
-by `def` persist between calls.
-"""
-function eval_string(s::AbstractString)
-    r = nothing
-    for f in read_all(s)
-        r = eval_form(f, current_ns())
+    try
+        _run_file(path, new_env(Module(:user_file)))
+    catch e
+        e isa FileError && throw(CompileError(string(e.where_, ": ", error_message(e.inner))))
+        rethrow()
     end
-    r
+    haskey(NAMESPACES, lib) ||
+        throw(CompileError("require: $(basename(path)) did not define the namespace $lib (it starts with `(ns $lib)`?)"))
+    NAMESPACES[lib]
 end
 
-"""
-    compile_string(s) -> Vector{Expr}
+# ---- refer ------------------------------------------------------------------------------
 
-Compiles the forms of `s` to Julia Expr without evaluating them. `def` registers the
-name in the environment (so later forms can resolve it), but does not create the value.
-"""
-function compile_string(s::AbstractString)
-    ns = current_ns()
-    # literals emit non-Expr values; wrap in :block to keep Vector{Expr}
-    Expr[(e = emit(analyze(f, ns.env)); e isa Expr ? e : Expr(:block, e))
-         for f in read_all(s) if !_ns_form_peek(f)]
+# `names` are brought into `into` unqualified: macros are copied, the rest is imported.
+function _refer!(into::CEnv, from::CEnv, libname::Symbol, names)
+    mname = Symbol("__ns_", replace(String(libname), r"[^\w]" => "_"))
+    isdefined(into.mod, mname) || Core.eval(into.mod, :(const $mname = $(from.mod)))
+    for n in names
+        s = kebab_to_snake(n)
+        if haskey(from.macros, n)
+            into.macros[n] = from.macros[n]
+        elseif Base.invokelatest(isdefined, from.mod, s)
+            Core.eval(into.mod, Expr(:import, Expr(:(:), Expr(:., :., mname), Expr(:., s))))
+            push!(into.globals, s)
+        else
+            throw(CompileError("refer: $n is not defined in $libname"))
+        end
+    end
 end
 
-_ns_form_peek(f) = f isa PList && length(f) >= 2 && f.items[1] isa Sym &&
-                   f.items[1].name in ("in-ns", "ns")
+_ns_unquote(x) = x isa Expr && x.head === :quote ? x.args[1] : x
+_kw(x) = x isa QuoteNode ? x.value : nothing
+
+# [lib :as alias :refer [a b]] | lib | [lib :refer :all]
+function _require_spec!(into::CEnv, spec; use::Bool=false, reload::Bool=false)
+    spec = _ns_unquote(spec)
+    lib, opts = spec isa AbstractVector && !isempty(spec) ? (spec[1], spec[2:end]) : (spec, Any[])
+    lib isa Symbol || throw(CompileError("require: namespace name expected, got $(print_str(lib))"))
+    iseven(length(opts)) || throw(CompileError("require: odd options in $(print_str(spec))"))
+    from = _require_lib(lib; reload)
+    refer = use ? :all : nothing
+    for i in 1:2:length(opts)
+        k, v = _kw(opts[i]), opts[i+1]
+        if k === :as
+            v isa Symbol || throw(CompileError("require: :as expects a symbol"))
+            get!(Dict{Symbol,Symbol}, NS_ALIASES, into.mod)[v] = lib
+        elseif k === :refer
+            refer = _kw(v) === :all ? :all :
+                    v isa AbstractVector && all(x -> x isa Symbol, v) ? v :
+                    throw(CompileError("require: :refer expects a vector of names or :all"))
+        else
+            throw(CompileError("require: unknown option $(print_str(opts[i]))"))
+        end
+    end
+    if refer === :all   # globals are kept in snake_case, macros as they were written
+        refer = filter(n -> !startswith(String(n), "__"), sort!(collect(union(from.globals, keys(from.macros)))))
+    end
+    refer === nothing || _refer!(into, from, lib, refer)
+    lib
+end
+
+# The environment the next top-level form is compiled in, after `form` was evaluated in `env`.
+function next_env(form, env::CEnv)
+    _islist(form) && length(form.args) >= 2 || return env
+    h = form.args[1]
+    (h === :ns || h === Symbol("in-ns")) || return env
+    n = _ns_unquote(form.args[2])
+    n isa Symbol ? ns_env(n) : env
+end
+
+# ---- ns, in-ns, require, alias -----------------------------------------------------------------
+
+function _ns_runtime(name::Symbol, clauses::Base.RefValue)
+    env = ns_env(name)
+    for c in clauses[]
+        c isa AbstractString && continue
+        _islist(c) && !isempty(c.args) && c.args[1] isa QuoteNode ||
+            throw(CompileError("ns: invalid clause $(print_str(c))"))
+        kw = c.args[1].value
+        if kw === :require || kw === :use
+            foreach(s -> _require_spec!(env, s; use=kw === :use), c.args[2:end])
+        elseif kw === Symbol("refer-clojure")
+            nothing
+        else
+            throw(CompileError("ns: unsupported clause (:$kw ...); use :require or :use"))
+        end
+    end
+    name
+end
+
+@special "ns" a e begin
+    _arity("ns", a, 1, typemax(Int))
+    a[1] isa Symbol || throw(CompileError("ns: the namespace name must be a symbol, got $(print_str(a[1]))"))
+    Expr(:call, _R(@__MODULE__, :_ns_runtime), QuoteNode(a[1]), Expr(:call, _R(Base, :Ref), QuoteNode(a[2:end])))
+end
+
+function _in_ns_runtime(name)
+    name isa Symbol || throw(CompileError("in-ns: a quoted symbol expected, got $(print_str(name))"))
+    ns_env(name)
+    name
+end
+@special "in-ns" a e (_arity("in-ns", a, 1); Expr(:call, _R(@__MODULE__, :_in_ns_runtime), compile_form(a[1], e)))
+
+function _require_runtime(env::CEnv, specs, reload::Bool)
+    for s in specs[]
+        _require_spec!(env, s; reload)
+    end
+    nothing
+end
+
+@special "require" a e begin
+    reload = any(x -> _kw(x) === :reload, a)
+    specs = filter(x -> _kw(x) !== :reload, a)
+    Expr(:call, _R(@__MODULE__, :_require_runtime), e, Expr(:call, _R(Base, :Ref), QuoteNode(specs)), reload)
+end

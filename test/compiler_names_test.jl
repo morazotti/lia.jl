@@ -26,8 +26,7 @@ using Lia
     end
 
     @testset "temporaries are gensyms with readable names" begin
-        for (src, base) in [("(and (f) (g))", "and_val"), ("(or (f) (g))", "or_val"),
-                            ("(cond ((f)) (t 1))", "cond_val")]
+        for (src, base) in [("(and (f) (g))", "and_val"), ("(or (f) (g))", "or_val")]
             gs = gensyms(cmp(src))
             @test !isempty(gs) && all(g -> startswith(String(g), "#") && occursin(base, String(g)), gs)
         end
@@ -92,9 +91,9 @@ using Lia
 
     @testset "Dict and -> in the Expr" begin
         @test cmp("{}") == Expr(:call, GlobalRef(Base, :Dict))
-        @test cmp("(:k m)") == Expr(:call, GlobalRef(Base, :get), :m, QuoteNode(:k), nothing)
+        @test cmp("(get m :k)") == Expr(:call, GlobalRef(Lia, :_get), :m, QuoteNode(:k))
         @test cmp("(-> x (f a) g)") == Expr(:call, :g, Expr(:call, :f, :x, :a))
         @test cmp("(->> x (f a))") == Expr(:call, :f, :a, :x)
-        @test ev("(let ((m {:a 1})) (setf (gethash :b m) 2) (+ (:a m) (:b m)))") == 3
+        @test ev("(let ((m {:a 1})) (setf (gethash :b m) 2) (+ (get m :a) (get m :b)))") == 3
     end
 end
