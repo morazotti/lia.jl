@@ -247,3 +247,83 @@
      (sleep-for 1)
      (lia-interrupt)
      (should (lia-mode-test--wait (lambda () (null lia--pending-evals)) 10)))))
+
+;; ---- navigation, doc, macroexpand ---------------------------------------------
+
+(ert-deftest lia-mode/nav-keys ()
+  (dolist (k '(("M-." . lia-find-definition) ("C-c C-d" . lia-doc)
+               ("C-c C-m" . lia-macroexpand-1) ("C-c M-m" . lia-macroexpand)))
+    (should (eq (lookup-key lia-mode-map (kbd (car k))) (cdr k)))))
+
+(ert-deftest lia-mode/nav-xref-backend-active ()
+  (lia-test--with ""
+    (should (eq (xref-find-backend) 'lia))))
+
+(ert-deftest lia-mode/nav-form-bounds ()
+  (lia-test--with "(foo 1) (bar (baz))"
+    (goto-char 8)
+    (should (equal (lia-nav--form-bounds) '(1 . 8)))
+    (goto-char 9)
+    (should (equal (lia-nav--form-bounds) '(9 . 20)))
+    (goto-char (point-max))
+    (should (equal (lia-nav--form-bounds) '(9 . 20)))))
+
+(ert-deftest lia-mode/nav-definitions-from-response ()
+  (let* ((file (make-temp-file "lia-nav" nil ".lia" "(defun f [x] x)\n"))
+         (resp `(((definitions . [((kind . "defun") (file . ,file) (line . 1) (column . 1))
+                                  ((kind . "julia-method") (file . "/nonexistent.jl") (line . 3) (column . 1))]))
+                 ((status . ["done"])))))
+    (unwind-protect
+        (cl-letf (((symbol-function 'lia-nav--request) (lambda (&rest _) resp)))
+          (let ((defs (xref-backend-definitions 'lia "f")))
+            (should (= (length defs) 1))
+            (should (equal (xref-location-group (xref-item-location (car defs))) file))))
+      (delete-file file))))
+
+(ert-deftest lia-mode/nav-macroexpand-shows-buffer ()
+  (lia-test--with "(when a b)"
+    (goto-char (point-max))
+    (cl-letf (((symbol-function 'lia-nav--request)
+               (lambda (req &rest _)
+                 (should (equal (alist-get 'code req) "(when a b)"))
+                 '(((expansion . "(if a (progn b) nil)")))))
+              ((symbol-function 'pop-to-buffer) #'set-buffer))
+      (lia-macroexpand)
+      (should (equal (with-current-buffer lia-macroexpand-buffer-name (buffer-string))
+                     "(if a (progn b) nil)\n")))))
+
+(ert-deftest lia-mode/nav-macroexpand-error ()
+  (lia-test--with "(when"
+    (cl-letf (((symbol-function 'lia-nav--request)
+               (lambda (&rest _) '(((ex . "read error"))))))
+      (should-error (lia-macroexpand) :type 'user-error))))
+
+(ert-deftest lia-mode/nav-not-connected ()
+  (let ((lia-client-current nil))
+    (lia-test--with "(f)"
+      (should-error (lia-macroexpand) :type 'user-error))))
+
+(ert-deftest lia-mode/server-find-definition-and-macroexpand ()
+  (skip-unless (executable-find "julia"))
+  (let ((file (make-temp-file "lia-nav" nil ".lia" "(defmacro my-unless [c b] `(if ,c nil ,b))\n\n(defun target [x] x)\n(target 1)\n")))
+    (unwind-protect
+        (lia-mode-test--with-server
+         (with-current-buffer (find-file-noselect file)
+           (lia-load-file)
+           (should (lia-mode-test--wait (lambda () (null lia--pending-evals)) 60))
+           (goto-char (point-max))
+           (search-backward "(target 1)")
+           (forward-char 2)
+           (lia-find-definition)
+           (should (equal (file-truename buffer-file-name) (file-truename file)))
+           (should (= (line-number-at-pos) 3))
+           (goto-char (point-max))
+           (insert "(my-unless a b)")
+           (let ((pop-up-windows nil))
+             (lia-macroexpand-1))
+           (should (string-match-p "if" (with-current-buffer lia-macroexpand-buffer-name (buffer-string))))
+           (lia-doc "target")
+           (should (get-buffer "*lia-doc*"))))
+      (when-let* ((b (get-file-buffer file)))
+        (with-current-buffer b (set-buffer-modified-p nil)) (kill-buffer b))
+      (delete-file file))))

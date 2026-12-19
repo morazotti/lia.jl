@@ -182,7 +182,7 @@
 (ert-deftest lia-describe/bound-to-c-c-c-d ()
   (with-temp-buffer
     (lia-mode)
-    (should (eq (key-binding (kbd "C-c C-d")) #'lia-describe-symbol))))
+    (should (eq (key-binding (kbd "C-c C-d")) #'lia-doc))))
 
 ;;; limit, failures, dying server
 
