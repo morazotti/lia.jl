@@ -286,9 +286,21 @@ _loop_comp(v::Vector{T}) where {T} =
     isempty(v) ? Any[] : isconcretetype(T) ? v : foldl(_loop_push, v; init=Union{}[])
 # the iterable of `for v from A to|below B by S` with a positive step
 function _loop_range(from, lim, by, inclusive::Bool)
-    inclusive && return from:by:lim
+    if from isa Integer && by isa Integer && lim isa Real && isfinite(lim)
+        inclusive && return from:by:(lim isa Integer ? lim : floor(Int, lim))
+    end
+    inclusive && return Iterators.takewhile(x -> x <= lim, Iterators.countfrom(from, by))
     from isa Integer && lim isa Integer && by isa Integer && return from:by:(lim - 1)
     Iterators.takewhile(x -> x < lim, Iterators.countfrom(from, by))
+end
+
+# does compiled code leave through return/goto (a return-from to any enclosing block or function)?
+# Lambdas and nested functions keep their own returns.
+_loop_exits(x) = false
+function _loop_exits(e::Expr)
+    e.head in (:return, :symbolicgoto) && return true
+    e.head in (:->, :function) && return false
+    any(_loop_exits, e.args)
 end
 
 # `(loop for v in S|from A to|below B [by N] collect F)`: a comprehension infers the element type
@@ -308,7 +320,7 @@ function _loop_comprehension(cs, g::LoopGen)
         return nothing
     end
     body = compile_form(c.form, _bind(g.env, [f.var]))
-    g.entry.used[] && return nothing
+    (g.entry.used[] || _loop_exits(body)) && return nothing
     Expr(:call, _R(@__MODULE__, :_loop_comp),
          Expr(:comprehension, Expr(:generator, body, Expr(:(=), f.var, src))))
 end

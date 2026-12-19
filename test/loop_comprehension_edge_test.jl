@@ -50,8 +50,8 @@ using Lia
 
     # non-local exits to a block outside the comprehension: a generator body cannot `return`/goto out
     @testset "non-local exit from the collect body" begin
-        @test ev("(loop named outer for i from 1 to 3 collect (loop for j from 1 to 3 collect (if (= j 2) (return-from outer (list i j)) j)))") == [1, 2]
-        @test ev("(loop named outer for i from 1 to 3 do (loop for j from 1 to 3 collect (if (= j 2) (return-from outer (list i j)) j)))") == [1, 2]
+        @test ev("(loop named outer for i from 1 to 3 collect (loop for j from 1 to 3 collect (if (= j 2) (return-from outer [i j]) j)))") == [1, 2]
+        @test ev("(loop named outer for i from 1 to 3 do (loop for j from 1 to 3 collect (if (= j 2) (return-from outer [i j]) j)))") == [1, 2]
         ev("(defun qk14-f (xs) (loop for x in xs collect (if (= x 2) (return-from qk14-f :early) x)))")
         @test ev("(qk14-f [1 2 3])") == :early
         @test ev("(qk14-f [1 3])") == [1, 3]
