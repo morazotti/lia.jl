@@ -21,7 +21,7 @@ Until Lia is in the Julia registry, `install.sh` installs it under a prefix
 `Pkg.instantiate`/`precompile` and links `PREFIX/bin/lia`.
 
 ```
-git clone git@github.com:morazotti/lia.jl.git && ./lia.jl/install.sh
+git clone https://github.com/morazotti/lia.jl.git && ./lia.jl/install.sh
 export PATH="$HOME/.local/bin:$PATH"     # if it is not there yet
 lia -e '(+ 1 2)'
 ```
@@ -35,7 +35,7 @@ same `--prefix`).
 ### From a checkout
 
 ```
-git clone git@github.com:morazotti/lia.jl.git lia
+git clone https://github.com/morazotti/lia.jl.git lia
 cd lia
 julia --project -e 'using Pkg; Pkg.test()'    # optional: runs the test suite
 ```
