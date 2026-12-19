@@ -445,6 +445,12 @@ restart_name(r) = Symbol(replace(String(r.name), "_" => "-"))
 const REEXPORTS = Symbol[:dot, :cross, :norm, :det, :inv, :tr, :diag, :diagm, :kron,
     :eigvals, :eigen, :svd, :qr, :lu, :mean, :median, :std, :var, :cor, :cov]
 
+# Constants of the core, as Lia names: `im` and `-im` are the imaginary unit and its
+# negative, as ComplexF64 (Julia's own `im` is a Complex{Bool}).
+const im = ComplexF64(0, 1)
+const var"-im" = ComplexF64(0, -1)
+const CONSTANTS = Symbol[:im, Symbol("-im")]
+
 # Functions of this module (names without `_`) plus the re-exported ones.
 function core_names()
     own = [n for n in names(@__MODULE__; all=true)

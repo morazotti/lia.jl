@@ -67,3 +67,11 @@ end
     @test ev("(let ((n 0)) (do ((i 5)) (t) (setf n 1)) n)") == 0
     @test ev("(let ((n 0)) (do ((i 0 (+ i 1))) ((>= i 3)) (setf n (+ n 1))) n)") == 3
 end
+
+@testset "imaginary unit constants: im and -im" begin
+    ev(src) = Lia.eval_string(src)
+    @test ev("im") === ComplexF64(0, 1)
+    @test ev("-im") === ComplexF64(0, -1)
+    @test ev("(* im im)") === ComplexF64(-1, 0)
+    @test ev("(+ im -im)") === ComplexF64(0, 0)
+end
