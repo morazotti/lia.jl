@@ -93,6 +93,14 @@ using Lia
         @test ev("(make-array 2 :initial-element 1 :element-type Any)") isa Vector{Any}
         @test ev("(make-array 2 :element-type String)") isa Vector{String}
         @test ev("(make-array 2 :initial-element 1)") isa Vector{Int}
+        @test ev("(make-array 2 :element-type Float32 :initial-element 1)") == Float32[1, 1]
+        @test ev("(make-array [2 3] :element-type Int32 :initial-element 4)") == fill(Int32(4), 2, 3)
+        @test ev("(make-array [2 3] :element-type Float32)") == zeros(Float32, 2, 3)
+        @test ev("(make-array 2 :element-type Any)") isa Vector{Any}
+        @test ev("(make-array 2 :initial-element nil)") isa Vector{Nothing}
+        @test ev("(make-array 3 :element-type String)") isa Vector{String}
+        @test size(ev("(make-array [2 2] :element-type Any)")) == (2, 2)
+        @test_throws Exception ev("(make-array 2 :element-type Int :initial-element \"a\")")
         @test ev("(array-dimensions (make-array [2 3]))") == [2, 3]
         @test ev("(array-rank (make-array [2 3]))") == 2
         @test ev("(array-total-size (make-array [2 3]))") == 6
