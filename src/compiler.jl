@@ -951,6 +951,13 @@ end
 @special "decf" a e _incf("decf", :-, a, e)
 @special "setq" a e _setf(a, e)
 
+# (push x place): prepends `x` to the sequence in `place` (sequences are vectors, so this
+# builds a new one, like cons; nil is the empty sequence). `place` subforms are evaluated twice.
+@special "push" a e begin
+    _arity("push", a, 2)
+    _setf1(a[2], Expr(:list, :append, Expr(:list, :vector, a[1]), a[2]), e)
+end
+
 # (julia-type spec): the Julia type of a CL specifier, as a value.
 # (julia-type (vector double-float)) => Vector{Float64}
 @special "julia-type" a e begin

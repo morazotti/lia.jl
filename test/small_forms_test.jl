@@ -78,3 +78,13 @@ end
     @test ev("(let ((n 0)) (do ((i 5)) (t) (setf n 1)) n)") == 0
     @test ev("(let ((n 0)) (do ((i 0 (+ i 1))) ((>= i 3)) (setf n (+ n 1))) n)") == 3
 end
+
+@testset "push" begin
+    ev(src) = Lia.eval_string(src)
+    @test ev("(let ((l nil)) (push 1 l) (push 2 l) l)") == [2, 1]
+    @test ev("(let ((l (vector 3))) (vector (push 1 l) l))") == [[1, 3], [1, 3]]
+    @test ev("(let ((v (vector (vector 1)))) (push 5 (aref v 1)) (aref v 1))") == [5, 1]
+    @test ev("(progn (defvar *pl* nil) (push 'a *pl*) (push 'b *pl*) *pl*)") == [:b, :a]
+    @test ev("(let ((n 0) (l nil)) (push (setf n (+ n 1)) l) (vector n l))") == Any[1, [1]]
+    @test_throws Lia.CompileError ev("(push 1)")
+end
