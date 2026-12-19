@@ -68,6 +68,35 @@ end
     @test ev("(let ((n 0)) (do ((i 0 (+ i 1))) ((>= i 3)) (setf n (+ n 1))) n)") == 3
 end
 
+@testset "push" begin
+    ev(src) = Lia.eval_string(src)
+    @test ev("(let ((l nil)) (push 1 l) (push 2 l) l)") == [2, 1]
+    @test ev("(let ((l (vector 3))) (vector (push 1 l) l))") == [[1, 3], [1, 3]]
+    @test ev("(let ((v (vector (vector 1)))) (push 5 (aref v 1)) (aref v 1))") == [5, 1]
+    @test ev("(progn (defvar *pl* nil) (push 'a *pl*) (push 'b *pl*) *pl*)") == [:b, :a]
+    @test ev("(let ((n 0) (l nil)) (push (setf n (+ n 1)) l) (vector n l))") == Any[1, [1]]
+    @test_throws Lia.CompileError ev("(push 1)")
+end
+
+@testset "push: casos de borda" begin
+    ev(src) = Lia.eval_string(src)
+    # em laço, acumulando e invertendo
+    @test ev("(let ((l nil)) (dolist (x '(1 2 3)) (push (* x x) l)) l)") == [9, 4, 1]
+    # em função, sobre parâmetro e variável global
+    @test ev("(progn (defun pp (l) (push 0 l) l) (pp (vector 1 2)))") == [0, 1, 2]
+    @test ev("(progn (defvar *q* nil) (defun addq (x) (push x *q*)) (addq 1) (addq 2) *q*)") == [2, 1]
+    # place de slot de struct
+    @test ev("(progn (defstruct (bag (:mutable t)) items) (let ((b (make-bag :items nil))) (push 1 (bag-items b)) (push 2 (bag-items b)) (bag-items b)))") == [2, 1]
+    @test_throws Lia.CompileError ev("(progn (defstruct ibag items) (let ((b (make-ibag :items nil))) (push 1 (ibag-items b))))")
+    # empilhar um elemento vazio/nil e um vetor como elemento
+    @test ev("(let ((l (vector 1))) (push (vector 9) l) (length l))") == 2
+    # o valor de push é o novo conteúdo; a lista original não é mutada
+    @test ev("(let* ((a (vector 1)) (b a)) (push 2 b) (vector a b))") == [[1], [2, 1]]
+    # aridade
+    @test_throws Lia.CompileError ev("(push 1 2 3)")
+    @test_throws Lia.CompileError ev("(push)")
+end
+
 @testset "imaginary unit constants: im and -im" begin
     ev(src) = Lia.eval_string(src)
     @test ev("im") === ComplexF64(0, 1)

@@ -30,8 +30,8 @@ construtor.
 3. `loop sum`/`count` começam em `0` (Int): o acumulador vira `Union{Int,Float64}`.
 4. `defstruct` slot sem `:type` é `::Any` (floats boxed). **Não inferir** pelo
    default: `setf` e construtor admitem outros tipos.
-5. `(push x place)` compila para `push(x, v)` sem atribuir (fora do escopo;
-   issue própria).
+5. `(push x place)` agora é forma especial e atribui ao place (qk9.12); cria um
+   vetor novo a cada chamada (`append`), então não substitui `push!` em laço quente.
 
 ## Proposta priorizada
 

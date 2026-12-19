@@ -149,6 +149,7 @@ error; `:when` in `doseq` is a `CompileError`; `(empty? {})` raises
 | `(block name f...)`, `(return-from name v)`, `(return v)` | see [block](#block-return-from-and-return) |
 | `(values a b...)`, `(multiple-value-bind ...)` | see [multiple values](#multiple-values) |
 | `(incf place [n])`, `(decf place [n])` | adds or subtracts (default 1) in place; works on any `setf` place |
+| `(push x place)` | prepends `x` to the sequence in `place`: `(setf place (append (vector x) place))`. Builds a new vector (it is not O(1) like a cons); `nil` is the empty sequence. `place` subforms are evaluated twice. Works on any `setf` place (variable, `aref`, `gethash`, mutable struct slot); an immutable struct slot is a `CompileError` |
 | `(loop ...)` | see [loop.md](loop.md) |
 | `(handler-case ...)`, `(restart-case ...)`... | see [conditions.md](conditions.md) |
 | `(with-open-file (s path ...) f...)` | see [files](#files) |
