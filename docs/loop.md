@@ -62,8 +62,13 @@ a single kind of accumulation: `collect` and `sum` together are a
     (when (= (* i j) 2) (return-from outer (tuple i j)))))   ;=> (1, 2)
 ```
 
-`collect` returns a `Vector{Any}`; use `narrow` (see [core](core.md)) if you
-need a typed vector.
+`collect` and `append` return a concretely typed vector when every element has
+the same type: `(loop for i below 3 collect i)` is a `Vector{Int64}`, and a loop
+over strings gives a `Vector{String}`. If the types differ the result is a
+`Vector{Any}` (in order), and a loop that collects nothing returns an empty
+`Any[]`. The same holds for `collect ... into v` and for several accumulators in
+one loop. Use `narrow` (see [core](core.md)) to get a typed vector out of a
+mixed one.
 
 ## Rejected clauses
 

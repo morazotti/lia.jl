@@ -35,7 +35,8 @@ construtor.
 
 ## Proposta priorizada
 
-- **P1** `loop collect/append` sem `Any[]`. (a) laços simples (`for x in/across/
+- **P1** `loop collect/append` sem `Any[]`. **Feito só o (b)** (acumulador
+  `Union{}[]`, sem sizehint); o (a) comprehension não foi feito. Texto original: (a) laços simples (`for x in/across/
   from-below` + `collect`, sem `while/until/return`): emitir comprehension, o
   Julia infere o eltype (8 ms vs 105 ms). (b) caso geral: acumulador `Union{}[]`
   com helper `_loop_push!` que alarga o tipo (33 ms, preserva `Vector{Pf}` quando

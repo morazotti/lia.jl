@@ -246,6 +246,7 @@ mutable struct LoopGen
     hints::Vector{Any}      # (seq var) usable to sizehint the default collect
     entry::BlockEntry       # the loop's block (nil, or the `named` one)
     truth::Bool             # always/never present: the loop's value is t unless one of them fails
+    collects::Vector{Symbol}   # collect/append accumulators, finalized after the loop
 end
 
 _lbind!(g::LoopGen, v::Symbol) = (g.env = _bind(g.env, [v]); v)
@@ -261,7 +262,23 @@ _lbreak_if(c) = Expr(:if, c, Expr(:break))
 
 # runtime element of a destructured item: nil when missing
 _loop_nth(x, i::Int) = x === nothing ? nothing : i <= length(x) ? x[i] : nothing
-_loop_append!(acc, x) = append!(acc, _seq(x))
+# collect/append accumulators start as Union{}[] and widen to the first element's type (Any on a
+# mix), so a homogeneous loop yields a concrete Vector; the loop rebinds the accumulator.
+function _loop_push(acc::Vector{T}, x) where {T}
+    x isa T && return push!(acc, x)
+    T === Union{} && return push!(Vector{typeof(x)}(), x)
+    push!(convert(Vector{Any}, acc), x)
+end
+function _loop_append(acc::Vector{T}, x) where {T}
+    s = _seq(x)
+    isempty(s) && return acc
+    for y in s
+        acc = _loop_push(acc, y)
+    end
+    acc
+end
+_loop_final(acc::Vector{Union{}}) = Any[]
+_loop_final(acc) = acc
 
 # assignments binding the variables of `pat` (declared in g.env) to parts of `src`
 function _ldestruct!(out::Vector{Any}, g::LoopGen, pat, src)
@@ -365,7 +382,12 @@ end
 
 # accumulators: the default one is anonymous (and the loop's value); `into v` binds a user variable
 function _accumulator!(g::LoopGen, kind::Symbol, into)
-    init = kind === :collect ? Expr(:ref, :Any) : kind === :sum ? 0 : nothing
+    r = _accumulator_var!(g, kind, into)
+    kind === :collect && !(r in g.collects) && push!(g.collects, r)
+    r
+end
+function _accumulator_var!(g::LoopGen, kind::Symbol, into)
+    init = kind === :collect ? Expr(:ref, Union{}) : kind === :sum ? 0 : nothing
     if into !== nothing
         into in g.into && return into
         push!(g.into, into)
@@ -395,7 +417,7 @@ function _loop_emit!(c::LExtreme, g::LoopGen)
 end
 function _loop_emit!(c::LAppend, g::LoopGen)
     v = _accumulator!(g, :collect, c.into)
-    push!(g.body, Expr(:call, _R(@__MODULE__, :_loop_append!), v, compile_form(c.form, g.env)))
+    push!(g.body, Expr(:(=), v, Expr(:call, _R(@__MODULE__, :_loop_append), v, compile_form(c.form, g.env))))
 end
 function _loop_emit!(c::LAlways, g::LoopGen)
     g.truth = true
@@ -409,14 +431,12 @@ function _loop_emit!(c::LThereis, g::LoopGen)
 end
 function _loop_emit!(c::LCollect, g::LoopGen)
     v = _accumulator!(g, :collect, c.into)
-    push!(g.body, Expr(:call, _R(Base, :push!), v, compile_form(c.form, g.env)))
+    push!(g.body, Expr(:(=), v, Expr(:call, _R(@__MODULE__, :_loop_push), v, compile_form(c.form, g.env))))
 end
 function _loop_emit!(c::LSum, g::LoopGen)
     v = _accumulator!(g, :sum, c.into)
     push!(g.body, Expr(:(=), v, Expr(:call, :+, v, compile_form(c.form, g.env))))
 end
-
-_loop_hint(acc, n::Integer) = (sizehint!(acc, n); nothing)
 
 function _loop_expand(a, e::CEnv)
     name = nothing
@@ -426,7 +446,7 @@ function _loop_expand(a, e::CEnv)
         a = a[3:end]
     end
     benv, entry = _push_block(e, name, :label)
-    g = LoopGen(benv, Any[], Any[], Any[], Any[], Any[], nothing, Set{Symbol}(), Any[], entry, false)
+    g = LoopGen(benv, Any[], Any[], Any[], Any[], Any[], nothing, Set{Symbol}(), Any[], entry, false, Symbol[])
     if isempty(a) || !(a[1] isa Symbol)   # simple loop: (loop form...)
         all(_islist, a) || throw(CompileError("loop: expected a compound form or a loop keyword, got " *
                                               print_str(first(x for x in a if !_islist(x)))))
@@ -436,18 +456,13 @@ function _loop_expand(a, e::CEnv)
             _loop_emit!(c, g)
         end
     end
-    pre = Any[]
-    if g.acc !== nothing && g.acc[1] === :collect && !isempty(g.hints)
-        # size hint: the first for-in / repeat bounds the number of iterations
-        h = g.hints[1]
-        push!(pre, Expr(:call, _R(@__MODULE__, :_loop_hint), g.acc[2], h))
-    end
     loop = Expr(:while, true, _loop_body(Expr(:block, g.body..., g.steps...)))
     g.truth && g.acc !== nothing &&
         throw(CompileError("loop: always/never cannot be combined with accumulation into the default result"))
     result = g.truth ? true : g.acc === nothing ? nothing : g.acc[2]
     whole = Expr(:let, Expr(:block, g.binds...),
-                 Expr(:block, pre..., g.initially..., loop, g.finally_..., result))
+                 Expr(:block, g.initially..., loop, (Expr(:(=), v, Expr(:call, _R(@__MODULE__, :_loop_final), v)) for v in g.collects)...,
+                            g.finally_..., result))
     _wrap_block(entry, whole)
 end
 
