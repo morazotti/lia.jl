@@ -365,7 +365,7 @@ end
 
 # accumulators: the default one is anonymous (and the loop's value); `into v` binds a user variable
 function _accumulator!(g::LoopGen, kind::Symbol, into)
-    init = kind === :collect ? Expr(:ref, :Any) : kind === :sum ? 0 : nothing
+    init = kind === :collect ? Expr(:ref, :Any) : kind === :sum || kind === :count ? 0 : nothing
     if into !== nothing
         into in g.into && return into
         push!(g.into, into)
@@ -376,15 +376,17 @@ function _accumulator!(g::LoopGen, kind::Symbol, into)
     if g.acc === nothing
         v = _gensym(String(kind))
         g.acc = (kind, v)
-        push!(g.binds, Expr(:(=), v, init))
+        # default sum: no Int 0 (it would make the accumulator Union{Int,Float64}); the 1st term seeds it
+        push!(g.binds, Expr(:(=), v, kind === :sum ? Expr(:call, _R(@__MODULE__, :_LoopZero)) : init))
         return v
     end
-    g.acc[1] === kind || throw(CompileError("loop: cannot mix $(g.acc[1]) and $kind accumulation into the default result; use `into`"))
+    (g.acc[1] === kind || (g.acc[1] in (:sum, :count) && kind in (:sum, :count))) || throw(CompileError("loop: cannot mix $(g.acc[1]) and $kind accumulation into the default result; use `into`"))
     g.acc[2]
 end
 function _loop_emit!(c::LCount, g::LoopGen)
-    v = _accumulator!(g, :sum, c.into)
-    push!(g.body, Expr(:if, _test(compile_form(c.form, g.env)), Expr(:(=), v, Expr(:call, :+, v, 1))))
+    v = _accumulator!(g, :count, c.into)
+    add = c.into === nothing && g.acc[1] === :sum ? _R(@__MODULE__, :_loop_add) : :+
+    push!(g.body, Expr(:if, _test(compile_form(c.form, g.env)), Expr(:(=), v, Expr(:call, add, v, 1))))
 end
 function _loop_emit!(c::LExtreme, g::LoopGen)
     v = _accumulator!(g, c.max ? :maximize : :minimize, c.into)
@@ -413,8 +415,16 @@ function _loop_emit!(c::LCollect, g::LoopGen)
 end
 function _loop_emit!(c::LSum, g::LoopGen)
     v = _accumulator!(g, :sum, c.into)
-    push!(g.body, Expr(:(=), v, Expr(:call, :+, v, compile_form(c.form, g.env))))
+    add = c.into === nothing && g.acc[1] === :sum ? _R(@__MODULE__, :_loop_add) : :+
+    push!(g.body, Expr(:(=), v, Expr(:call, add, v, compile_form(c.form, g.env))))
 end
+
+# seed of the default `sum` accumulator: the first term becomes the accumulator (no Int 0)
+struct _LoopZero end
+_loop_add(::_LoopZero, x) = x
+_loop_add(a, x) = a + x
+_loop_result(::_LoopZero) = 0
+_loop_result(a) = a
 
 _loop_hint(acc, n::Integer) = (sizehint!(acc, n); nothing)
 
@@ -445,7 +455,8 @@ function _loop_expand(a, e::CEnv)
     loop = Expr(:while, true, _loop_body(Expr(:block, g.body..., g.steps...)))
     g.truth && g.acc !== nothing &&
         throw(CompileError("loop: always/never cannot be combined with accumulation into the default result"))
-    result = g.truth ? true : g.acc === nothing ? nothing : g.acc[2]
+    result = g.truth ? true : g.acc === nothing ? nothing :
+                                       g.acc[1] === :sum ? Expr(:call, _R(@__MODULE__, :_loop_result), g.acc[2]) : g.acc[2]
     whole = Expr(:let, Expr(:block, g.binds...),
                  Expr(:block, pre..., g.initially..., loop, g.finally_..., result))
     _wrap_block(entry, whole)
