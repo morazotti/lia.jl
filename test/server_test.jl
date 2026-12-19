@@ -206,6 +206,8 @@ end
         @test "sqrt" in [c["candidate"] for c in comp("sqr")]
         @test "bar" in [c["candidate"] for c in comp("ba")]
         @test "my-inc" in [c["candidate"] for c in comp("my-")]
+        @test "my-inc" in [c["candidate"] for c in comp("my_")]
+        @test "unsafe-load" in [c["candidate"] for c in comp("unsafe-")] && !("unsafe_load" in [c["candidate"] for c in comp("unsafe")])
         @test "defun" in [c["candidate"] for c in comp("defu")]
         a = comp("\\alp")
         @test a[1]["candidate"] == "\\alpha" && a[1]["symbol"] == "α" && a[1]["type"] == "latex"
@@ -321,5 +323,73 @@ end
         @test val(_srv_call(s1, Dict("id" => "5", "op" => "eval", "code" => "(in-ns 'user) (def v 1) v"))) == ["user", "v", "1"]
     finally
         close(s1); close(s2); Lia.close_server(srv)
+    end
+end
+
+@testset "server: protocol edge cases" begin
+    srv = Lia.start_server(0)
+    sock = connect(Sockets.localhost, srv.port)
+    call(op; kw...) = _srv_call(sock, Dict{String,Any}("id" => "p", "op" => op, (String(k) => v for (k, v) in kw)...))
+    val(r) = [m["value"] for m in r if haskey(m, "value")]
+    try
+        # missing required arguments of every introspection op
+        for (op, kw) in (("load-file", ()), ("find-definition", ()), ("macroexpand", ()), ("macroexpand-1", ()),
+                         ("interrupt", ()), ("complete", (:prefix => 3,)), ("doc", (:symbol => 1,)))
+            r = call(op; kw...)
+            @test r[end]["status"] ⊇ ["done"]
+            op == "interrupt" || @test r[end]["status"] == ["done", "error"]
+        end
+        # blank lines are ignored; non-string id / op do not kill the connection
+        write(sock, "\n   \n")
+        write(sock, "{\"id\":5,\"op\":7}\n")
+        m = _J(readline(sock))
+        @test m["status"] ⊇ ["done"]
+        write(sock, "{\"id\":\"trunc\",\"op\":\"eval\",\"code\":\"(+ 1\n")   # truncated JSON line
+        @test haskey(_J(readline(sock)), "err")
+        @test val(call("eval"; code="(+ 20 22)")) == ["42"]
+
+        # sessions of one connection: independent state, listed ids, close one and the others live on
+        s2 = call("clone")[1]["new-session"]
+        s3 = call("clone")[1]["new-session"]
+        @test s2 != s3
+        call("eval"; code="(defvar only-s2 2)", session=s2)
+        @test any(haskey(m, "ex") for m in call("eval"; code="only-s2", session=s3))
+        @test val(call("eval"; code="only-s2", session=s2)) == ["2"]
+        @test call("close"; session=s2)[end]["status"] == ["done"]
+        @test call("eval"; code="only-s2", session=s2)[1]["status"] == ["done", "error"]
+        @test call("close"; session=s2)[1]["status"] == ["done", "error"]   # already closed
+        @test val(call("eval"; code="1", session=s3)) == ["1"]
+        # introspection ops honour the session, and reject an unknown one
+        @test call("complete"; prefix="x", session="nope")[1]["status"] == ["done", "error"]
+        call("eval"; code="(defun only-s3 () 1)", session=s3)
+        @test "only-s3" in [c["candidate"] for c in call("complete"; prefix="only-s", session=s3)[1]["completions"]]
+        @test !("only-s3" in [c["candidate"] for c in call("complete"; prefix="only-s")[1]["completions"]])
+
+        # evals in two sessions of one connection run concurrently; ids keep the messages apart
+        write(sock, Lia.json_string(Dict("id" => "A", "op" => "eval", "session" => s3, "code" => "(sleep 0.4) 1")), '\n')
+        write(sock, Lia.json_string(Dict("id" => "B", "op" => "eval", "code" => "2")), '\n')
+        r = Dict{String,Any}[]
+        pending = Set(["A", "B"])
+        while !isempty(pending)
+            m = _J(readline(sock)); push!(r, m)
+            haskey(m, "status") && delete!(pending, m["id"])
+        end
+        @test [m["value"] for m in r if get(m, "id", "") == "A" && haskey(m, "value")][end] == "1"
+        @test [m["value"] for m in r if get(m, "id", "") == "B" && haskey(m, "value")] == ["2"]
+        # (evals are serialised server-wide by EVAL_LOCK, since stdout capture is global: B finishes after A)
+
+        # interrupt only reaches the session it names
+        write(sock, Lia.json_string(Dict("id" => "L", "op" => "eval", "session" => s3, "code" => "(sleep 30)")), '\n')
+        sleep(0.4)
+        r = call("interrupt"; var"interrupt-id"="L")   # wrong session (default): nothing running there
+        @test r[1]["status"] == ["done", "session-idle"]
+        r = _srv_call(sock, Dict("id" => "I", "op" => "interrupt", "session" => s3, "interrupt-id" => "L"), ["I", "L"])
+        @test any(m["id"] == "L" && m["status"] == ["done", "interrupted"] for m in r)
+        @test val(call("eval"; code="(+ 1 1)", session=s3)) == ["2"]
+
+        # the server is still healthy
+        @test val(call("eval"; code="(+ 5 5)")) == ["10"]
+    finally
+        close(sock); Lia.close_server(srv)
     end
 end

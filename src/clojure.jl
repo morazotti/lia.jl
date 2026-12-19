@@ -118,7 +118,22 @@ end
 
 # (get coll key [default]) over Dict, Vector (Julia index), NamedTuple...; nil has no keys.
 _get(::Nothing, k, d=nothing) = d
-_get(m, k, d=nothing) = Base.get(m, k, d)
+_get(m, k, d=nothing) = _isrecord(m, k, d) ? _record_get(m, k, d) : Base.get(m, k, d)
+
+# A struct (a defstruct, or any Julia struct without its own `get`) is read by field name:
+# `(get a :p)` is `a.p`, and `(get a :p d)` is `d` when `a` has no field `p`.
+_isrecord(m, k, d) = Base.isstructtype(typeof(m)) && !Base.hasmethod(Base.get, Tuple{typeof(m),typeof(k),typeof(d)})
+
+# The field of struct type T that the key K (a keyword or string, kebab-case) names, or nothing.
+function _record_field(T::Type, k)
+    k isa Union{Symbol,AbstractString} || return nothing
+    s = kebab_to_snake(Symbol(k))
+    Base.hasfield(T, s) ? s : nothing
+end
+function _record_get(m, k, d)
+    f = _record_field(typeof(m), k)
+    f === nothing ? d : Base.getfield(m, f)
+end
 
 @special "get" a e begin
     _arity("get", a, 2, 3)

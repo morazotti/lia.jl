@@ -19,6 +19,7 @@
 (require 'compile)
 (require 'lia-common)
 (require 'lia-client)
+(require 'lia-complete)
 (require 'lia-repl)
 
 (defcustom lia-mode-handle-lisp-files nil
@@ -37,7 +38,7 @@
   "Faz a substituição LaTeX->Unicode antes do ponto; senão, indenta."
   (interactive "P")
   (unless (lia-latexsub)
-    (lisp-indent-line arg)))
+    (indent-for-tab-command arg)))
 
 ;;;; Indentação e font-lock
 
@@ -144,6 +145,7 @@ result goes."
     (lambda (response)
       (when (buffer-live-p repl)
         (with-current-buffer repl (lia-repl-handle response)))
+      (when (lia-client-done-p response) (lia-complete-invalidate))
       (when (and id-cell (lia-client-done-p response))
         (setq lia--pending-evals (delete (car id-cell) lia--pending-evals)))
       (let-alist response
@@ -240,6 +242,7 @@ result goes."
     (define-key map (kbd "C-c C-b") #'lia-eval-buffer)
     (define-key map (kbd "C-c C-l") #'lia-load-file)
     (define-key map (kbd "C-c C-c") #'lia-interrupt)
+    (define-key map (kbd "C-c C-d") #'lia-describe-symbol)
     (define-key map (kbd "C-c C-j") #'lia-compile-to-julia)
     map))
 
@@ -261,7 +264,7 @@ result goes."
   (setq-local comment-start ";")
   (setq-local lisp-indent-function #'lisp-indent-function)
   (font-lock-add-keywords nil lia-font-lock-keywords)
-  (add-hook 'completion-at-point-functions #'lia-latex-capf nil t))
+  (lia-complete-setup))
 
 ;;;###autoload
 (add-to-list 'auto-mode-alist '("\\.lia\\'" . lia-mode))

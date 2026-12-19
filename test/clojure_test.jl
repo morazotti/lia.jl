@@ -135,4 +135,41 @@ using Lia
         @test ev("(assoc [1 2 3] 2 20)") == [1, 20, 3]
         @test ev("(dissoc {:a 1 :b 2} :a)") == Dict(:b => 2)
     end
+    @testset "get and assoc on structs" begin
+        env = Lia.new_env()
+        ev("(defstruct item type name)", env)
+        ev("(defstruct (pt (:mutable t)) my-x y)", env)
+        ev("(def a (make-item :type :x :name \"n\"))", env)
+        @test ev("(get a :name)", env) == "n"
+        @test ev("(get a :type)", env) === :x
+        @test ev("(get a \"name\")", env) == "n"
+        @test ev("(get a :zz)", env) === nothing
+        @test ev("(get a :zz 7)", env) == 7
+        @test ev("(get (make-pt :my-x 1 :y 2) :my-x)", env) == 1       # kebab-case field
+        @test ev("(get (assoc a :name \"m\" :type :y) :name)", env) == "m"
+        @test ev("(get a :name)", env) == "n"                           # the original is untouched
+        @test ev("(get (assoc (make-pt :my-x 1 :y 2) :y 5) :y)", env) == 5
+        @test_throws ArgumentError ev("(assoc a :nope 1)", env)
+        @test ev("(get {:k 1} :k)", env) == 1                           # Dict and vector unchanged
+        @test ev("(get [10 20] 2)", env) == 20
+    end
+    @testset "assoc!, update, update!" begin
+        env = Lia.new_env()
+        ev("(defstruct (pt (:mutable t)) x y)", env)
+        ev("(defstruct item type name)", env)
+        ev("(def d {:a 1})", env)
+        @test ev("(assoc! d :b 2 :c 3)", env) === ev("d", env)             # in place, returns coll
+        @test ev("d", env) == Dict(:a => 1, :b => 2, :c => 3)
+        @test ev("(let [v [1 2 3]] (assoc! v 2 20) v)", env) == [1, 20, 3]
+        @test ev("(let [p (make-pt :x 1 :y 2)] (assoc! p :y 9) (get p :y))", env) == 9
+        @test_throws ArgumentError ev("(assoc! (make-item :type :a :name 1) :name 2)", env)
+        @test_throws ArgumentError ev("(assoc! (make-pt :x 1 :y 2) :zz 2)", env)
+        @test_throws ArgumentError ev("(assoc! nil :a 1)", env)
+        @test ev("(update {:n 1} :n + 10)", env) == Dict(:n => 11)
+        @test ev("(update {:n 1} :m (fn [x] (if x x 0)))", env) == Dict(:n => 1, :m => 0)
+        @test ev("(let [m {:n 1}] (update m :n inc) (get m :n))", env) == 1   # update copies
+        @test ev("(let [m {:n 1}] (update! m :n inc) (get m :n))", env) == 2
+        @test ev("(let [p (make-pt :x 1 :y 2)] (update! p :x * 5) (get p :x))", env) == 5
+        @test ev("(get (update (make-item :type :a :name 1) :name inc) :name)", env) == 2
+    end
 end

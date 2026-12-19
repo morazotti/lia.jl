@@ -322,6 +322,16 @@ function _name_kind(env::CEnv, name::Symbol)
     s in env.globals ? "variable" : ""
 end
 
+"The Lia spelling of a Julia name: an `_` between name characters is written `-`."
+function _snake_to_kebab(s::AbstractString; prefix::Bool=false)
+    cs = collect(s)
+    for i in 2:length(cs)
+        i == length(cs) && !prefix && break
+        cs[i] == '_' && _isidchar(cs[i-1]) && cs[i-1] != '_' && (i == length(cs) || (_isidchar(cs[i+1]) && cs[i+1] != '_')) && (cs[i] = '-')
+    end
+    String(cs)
+end
+
 "Candidates for `prefix`: [(candidate, type)], without duplicates. LaTeX/emoji if it has a `\\` token."
 function complete_names(env::CEnv, prefix::AbstractString; limit::Int=1000)
     out = Pair{String,String}[]
@@ -336,7 +346,8 @@ function complete_names(env::CEnv, prefix::AbstractString; limit::Int=1000)
         return [(String(k), "latex", v) for (k, v) in first(out, limit)]
     end
     seen = Dict{String,String}()
-    add(n, t) = (s = String(n); startswith(s, prefix) && !haskey(seen, s) && (seen[s] = t))
+    kprefix = _snake_to_kebab(prefix; prefix=true)
+    add(n, t) = (s = _snake_to_kebab(String(n)); startswith(s, kprefix) && !haskey(seen, s) && (seen[s] = t))
     for n in keys(SPECIAL); add(n, "special-form"); end
     for n in keys(env.macros); add(n, "macro"); end
     for ((m, n), infos) in DEFINITIONS

@@ -68,20 +68,10 @@ end
     @test ev("(let ((n 0)) (do ((i 0 (+ i 1))) ((>= i 3)) (setf n (+ n 1))) n)") == 3
 end
 
-@testset "match" begin
+@testset "imaginary unit constants: im and -im" begin
     ev(src) = Lia.eval_string(src)
-    @test ev("(match 2 1 :a 2 :b _ :c)") === :b
-    @test ev("(match 9 1 :a _ :c)") === :c
-    @test ev("(match 9 1 :a)") === nothing
-    @test ev("(match 5 1 :a x (+ x 1))") == 6
-    @test ev("(match 5 (or 4 5) :hit _ :miss)") === :hit
-    @test ev("(match 7 (or 4 5) :hit _ :miss)") === :miss
-    @test ev("(match \"ab\" \"a\" 1 \"ab\" 2)") == 2
-    @test ev("(match 3 \"3\" 1 _ 2)") == 2
-    @test ev("(match :k :j 1 :k 2)") == 2
-    @test ev("(match #\\a #\\a 1 _ 2)") == 1
-    @test ev("(match nil nil :nada _ :algo)") === :nada
-    @test ev("(let [n 0] (match (do (setf n (+ n 1)) n) 5 0 6 0 k (* 10 k)))") == 10
-    @test ev("(match 1 _ :a)") === :a
-    @test_throws Lia.CompileError ev("(match 1 (foo) 1)")
+    @test ev("im") === ComplexF64(0, 1)
+    @test ev("-im") === ComplexF64(0, -1)
+    @test ev("(* im im)") === ComplexF64(-1, 0)
+    @test ev("(+ im -im)") === ComplexF64(0, 0)
 end

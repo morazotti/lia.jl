@@ -28,7 +28,7 @@ include("pkgs.jl")
 function import_core!(mod::Module)
     Core.eval(mod, :(const __core__ = $Prelude))
     Core.eval(mod, Expr(:import, Expr(:(:), Expr(:., :., :__core__),
-                                      (Expr(:., n) for n in Prelude.core_names())...)))
+                                      (Expr(:., n) for n in vcat(Prelude.core_names(), Prelude.CONSTANTS))...)))
     mod
 end
 
