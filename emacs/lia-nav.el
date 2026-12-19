@@ -88,9 +88,12 @@
                  (not (memq (char-after) '(?\( ?\[ ?\{))))
             (let ((end (point))) (cons (progn (backward-sexp) (point)) end))
           (skip-chars-forward " \t")
-          (let ((beg (point))) (cons beg (progn (forward-sexp) (point)))))
+          (let ((beg (point)) (end (progn (forward-sexp) (point))))
+            (if (= beg end) (signal 'scan-error '("No form at point" 0 0)) (cons beg end))))
       (scan-error
        (let ((end (progn (skip-chars-backward " \t\n") (point))))
+         (unless (memq (char-before) '(?\) ?\] ?\} ?\"))
+           (user-error "Lia: no complete form at point"))
          (cons (progn (backward-sexp) (point)) end))))))
 
 (defun lia-nav--show-expansion (text)
