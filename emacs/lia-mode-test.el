@@ -327,3 +327,100 @@
       (when-let* ((b (get-file-buffer file)))
         (with-current-buffer b (set-buffer-modified-p nil)) (kill-buffer b))
       (delete-file file))))
+
+;; ---- navigation edge cases (tester) ------------------------------------------
+
+(ert-deftest lia-mode/nav-form-bounds-edge-cases ()
+  (lia-test--with "(a (b c))"
+    (goto-char (point-max))
+    (should (equal (lia-nav--form-bounds) '(1 . 10))))
+  (lia-test--with "(a (b c))"
+    (goto-char 4)
+    (should (equal (lia-nav--form-bounds) '(4 . 9))))
+  (lia-test--with "(defmacro m [x] x)\n(m 1)   "
+    (goto-char (point-max))
+    (should (equal (lia-nav--form-bounds) '(20 . 25)))))
+
+(ert-deftest lia-mode/nav-symbol-at-point-edges ()
+  (lia-test--with "(foo-bar? 1)"
+    (goto-char 4)
+    (should (equal (lia-nav--symbol-at-point) "foo-bar?"))
+    (goto-char 2)
+    (should (equal (lia-nav--symbol-at-point) "foo-bar?")))
+  (lia-test--with "   "
+    (goto-char 2)
+    (should-not (lia-nav--symbol-at-point))
+    (should-error (lia-find-definition) :type 'user-error)))
+
+(ert-deftest lia-mode/nav-definitions-skip-missing-files-and-empty ()
+  (cl-letf (((symbol-function 'lia-nav--request)
+             (lambda (&rest _)
+               '(((definitions . [((kind . "julia-method") (file . "/nonexistent/x.jl") (line . 3) (column . 1))
+                                  ((kind . "defun") (file . nil) (line . 0))])
+                  )))))
+    (should-not (xref-backend-definitions 'lia "sqrt")))
+  (cl-letf (((symbol-function 'lia-nav--request) (lambda (&rest _) '(((definitions . [])))))) 
+    (should-not (xref-backend-definitions 'lia "x"))))
+
+(ert-deftest lia-mode/nav-definitions-multiple-and-julia-method ()
+  (let ((file (make-temp-file "lia-nav" nil ".jl" "a\nb\nc\n")))
+    (unwind-protect
+        (cl-letf (((symbol-function 'lia-nav--request)
+                   (lambda (&rest _)
+                     `(((definitions . [((kind . "defmethod") (file . ,file) (line . 1) (column . 1))
+                                        ((kind . "defmethod") (file . ,file) (line . 3) (column . 2))
+                                        ((kind . "julia-method") (file . ,file) (line . 2) (column . 1))])))))) 
+          (let ((xs (xref-backend-definitions 'lia "f")))
+            (should (= (length xs) 3))
+            (should (equal (mapcar (lambda (x) (xref-location-line (xref-item-location x))) xs) '(1 3 2)))
+            (should (string-match-p "julia-method" (xref-item-summary (nth 2 xs))))))
+      (delete-file file))))
+
+(ert-deftest lia-mode/nav-macroexpand-unbalanced-form ()
+  (lia-test--with "(foo (bar"
+    (goto-char (point-max))
+    (cl-letf (((symbol-function 'lia-nav--request) (lambda (&rest _) '(((ex . "parse error"))))))
+      (should (or (condition-case nil (progn (lia-macroexpand) nil) (user-error t))
+                  (condition-case nil (progn (lia-macroexpand) nil) (scan-error t)))))))
+
+(ert-deftest lia-mode/nav-request-failure-is-user-error ()
+  (cl-letf (((symbol-function 'lia-nav--conn) (lambda () 'c))
+            ((symbol-function 'lia-client-request-sync) (lambda (&rest _) (error "boom"))))
+    (should-error (lia-nav--request '((op . "x"))) :type 'user-error)))
+
+(ert-deftest lia-mode/server-nav-edge-cases ()
+  (skip-unless (executable-find "julia"))
+  (let ((file (make-temp-file "lia-nav2" nil ".lia"
+                              "(defgeneric area [s])\n(defmethod area [(s Int)] s)\n(defmethod area [(s String)] 0)\n(defmacro twice [x] `(do ,x ,x))\n(area 1)\n")))
+    (unwind-protect
+        (lia-mode-test--with-server
+         (with-current-buffer (find-file-noselect file)
+           (lia-load-file)
+           (should (lia-mode-test--wait (lambda () (null lia--pending-evals)) 60))
+           ;; several defmethods -> several definitions
+           (let ((xs (xref-backend-definitions 'lia "area")))
+             (should (>= (length xs) 2)))
+           ;; M-. then M-, returns
+           (goto-char (point-max)) (search-backward "(area 1)") (forward-char 2)
+           (let ((origin (point)))
+             (lia-find-definition)
+             (when (> (length (xref-backend-definitions 'lia "area")) 1)
+               (ignore-errors (xref-quit-and-goto-xref)))
+             (xref-go-back)
+             (should (= (point) origin)))
+           ;; Julia function: no crash, no bogus location
+           (should (listp (xref-backend-definitions 'lia "sqrt")))
+           ;; nested macro expansion and invalid form
+           (goto-char (point-max))
+           (insert "(twice (twice 1))")
+           (let ((pop-up-windows nil))
+             (lia-macroexpand))
+           (should (string-match-p "do" (with-current-buffer lia-macroexpand-buffer-name (buffer-string))))
+           (goto-char (point-max))
+           (insert "\n(twice")
+           (should-error (let ((pop-up-windows nil)) (lia-macroexpand)))
+           ;; unknown symbol
+           (should-not (xref-backend-definitions 'lia "no-such-sym-zzz"))))
+      (when-let* ((b (get-file-buffer file)))
+        (with-current-buffer b (set-buffer-modified-p nil)) (kill-buffer b))
+      (delete-file file))))
