@@ -206,6 +206,8 @@ end
         @test "sqrt" in [c["candidate"] for c in comp("sqr")]
         @test "bar" in [c["candidate"] for c in comp("ba")]
         @test "my-inc" in [c["candidate"] for c in comp("my-")]
+        @test "my-inc" in [c["candidate"] for c in comp("my_")]
+        @test "unsafe-load" in [c["candidate"] for c in comp("unsafe-")] && !("unsafe_load" in [c["candidate"] for c in comp("unsafe")])
         @test "defun" in [c["candidate"] for c in comp("defu")]
         a = comp("\\alp")
         @test a[1]["candidate"] == "\\alpha" && a[1]["symbol"] == "α" && a[1]["type"] == "latex"

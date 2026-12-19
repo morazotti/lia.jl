@@ -298,7 +298,7 @@ and the user's package environment.
 
 - [docs/arquitetura.md](docs/arquitetura.md): the reader → compiler → eval path.
 - [docs/reader.md](docs/reader.md): reader and data model.
-- [docs/compiler.md](docs/compiler.md): forms, `defun`, `let`, `setf`, broadcasting, macros.
+- [docs/compiler.md](docs/compiler.md): forms, Clojure syntax, `defun`, `let`, `setf`, broadcasting, macros.
 - [docs/core.md](docs/core.md): scientific core functions (Vector/Matrix).
 - [docs/macros.md](docs/macros.md): `defmacro`, quasiquote and `gensym`.
 - [docs/loop.md](docs/loop.md): `loop`, supported and rejected clauses.

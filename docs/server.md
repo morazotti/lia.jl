@@ -94,7 +94,7 @@ messages. On error: `ex`, `line`, `column`, `file` (the real path) and status
 
 ### `complete`
 
-`prefix` (string; optional `limit`, default 1000). Response `completions`: a list of
+`prefix` (string; optional `limit`, default 1000). Names are in Lia spelling (`zzq_foo` is `zzq-foo`; `_` and `-` in `prefix` match alike). Response `completions`: a list of
 `{"candidate", "type", "symbol"}`, sorted. Sources: special forms, macros, names defined
 in the session, Lia core functions and the Julia names of `Base` and of the session's
 module (`sqr` → `sqrt`). `type` is `function`, `macro`, `special-form`, `variable`,
