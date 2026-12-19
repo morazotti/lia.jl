@@ -37,6 +37,13 @@ across calls to keep definitions. Invalid-form errors are `CompileError`.
 - `(get coll key)` and `(get coll key default)` look up a key in a `Dict` (or an index in a
   vector, Julia's, from 1): `(get {:a 1} :b 0)` gives `0`; a missing key is `nil`. A keyword is
   **not** a function: `(:a m)` is a compile error that points to `(get m :a)`.
+  `get` also reads a **struct** by field name: `(get a :p)` is `a.p` (kebab-case names, `:my-x` is
+  `my_x`; a string works too), and `(get a :p default)` gives the default if there is no such
+  field. `(assoc a :p v ...)` returns a **copy** of the struct with the fields set; an unknown
+  field is an `ArgumentError`.
+  `assoc!` does the same **in place** on a `Dict`, a vector or a mutable struct (it returns the
+  collection; an immutable struct is an error: use `(setf a (assoc a ...))`). `(update coll key f args...)`
+  is `(assoc coll key (f old args...))`, and `update!` is its in-place twin.
 - `[...]` and `#nA(...)` become a vector and a matrix; `{...}` becomes a `Dict`.
 
 ## Clojure syntax

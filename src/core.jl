@@ -313,6 +313,49 @@ function assoc(m::Union{AbstractDict,AbstractVector}, k, v, kvs...)
     end
     c
 end
+"(assoc struct :field val ...): a copy of the struct with the fields set (the original is not changed)."
+function assoc(x, k, v, kvs...)
+    Base.iseven(Base.length(kvs)) || throw(ArgumentError("assoc: key/value pairs expected"))
+    T = typeof(x)
+    Base.isstructtype(T) && !Base.isabstracttype(T) ||
+        throw(ArgumentError("assoc: not a Dict, vector or struct: $(_print_str(x))"))
+    vals = Any[Base.getfield(x, i) for i in 1:Base.fieldcount(T)]
+    names = Base.fieldnames(T)
+    kv = (k, v, kvs...)
+    for i in 1:2:Base.length(kv)
+        f = _parent._record_field(T, kv[i])
+        f === nothing && throw(ArgumentError("assoc: $(T) has no field $(_print_str(kv[i]))"))
+        vals[Base.findfirst(==(f), names)] = kv[i+1]
+    end
+    T(vals...)
+end
+"(assoc! coll key val ...): sets the keys in place (Dict, vector or mutable struct) and returns coll."
+assoc!(::Nothing, k, v, kvs...) = throw(ArgumentError("assoc!: nil cannot be changed in place (use assoc)"))
+function assoc!(m::Union{AbstractDict,AbstractVector}, k, v, kvs...)
+    Base.iseven(Base.length(kvs)) || throw(ArgumentError("assoc!: key/value pairs expected"))
+    m[k] = v
+    for i in 1:2:Base.length(kvs)
+        m[kvs[i]] = kvs[i+1]
+    end
+    m
+end
+function assoc!(x, k, v, kvs...)
+    Base.iseven(Base.length(kvs)) || throw(ArgumentError("assoc!: key/value pairs expected"))
+    T = typeof(x)
+    Base.ismutabletype(T) ||
+        throw(ArgumentError("assoc!: $(T) is not a Dict, vector or mutable struct (use (setf a (assoc a ...)))"))
+    kv = (k, v, kvs...)
+    for i in 1:2:Base.length(kv)
+        f = _parent._record_field(T, kv[i])
+        f === nothing && throw(ArgumentError("assoc!: $(T) has no field $(_print_str(kv[i]))"))
+        Base.setfield!(x, f, kv[i+1])
+    end
+    x
+end
+"(update coll key f args...): a copy of coll with the value at key replaced by (f old args...); old is nil if missing."
+update(m, k, f, args...) = assoc(m, k, f(_parent._get(m, k), args...))
+"(update! coll key f args...): like update, but changes coll in place and returns it."
+update!(m, k, f, args...) = assoc!(m, k, f(_parent._get(m, k), args...))
 "(dissoc dict key ...): a copy of the Dict without the keys."
 dissoc(d::AbstractDict, ks...) = (e = Base.copy(d); for k in ks; Base.delete!(e, k); end; e)
 dissoc(::Nothing, ks...) = nothing
