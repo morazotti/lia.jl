@@ -10,7 +10,7 @@ set -euo pipefail
 unset JULIA_PROJECT JULIA_LOAD_PATH
 
 prefix="${LIA_PREFIX:-$HOME/.local}"
-repo="${LIA_REPO:-git@github.com:morazotti/lia.jl.git}"
+repo="${LIA_REPO:-https://github.com/morazotti/lia.jl.git}"
 ref="${LIA_REF:-}"
 min_julia="${LIA_MIN_JULIA:-1.10}"
 uninstall=0
