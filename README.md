@@ -310,6 +310,7 @@ and the user's package environment.
 - [docs/repl.md](docs/repl.md): loader, REPL and command line.
 - [docs/aot.md](docs/aot.md): `lia compile`, ahead-of-time `.jl` modules from `.lia`/`.lisp`.
 - [docs/startup.md](docs/startup.md): startup time, the precompile workload and `bench/startup_bench.sh`.
+- [docs/perf-bench.md](docs/perf-bench.md): `bench/perf_bench.jl`, the Julia × Lia performance table (J, L-id, L-opt).
 
 ## Repository layout
 
