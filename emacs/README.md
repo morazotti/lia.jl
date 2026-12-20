@@ -1,5 +1,7 @@
 # lia-mode (Emacs)
 
+Full documentation: [docs/emacs.md](../docs/emacs.md).
+
 `lia-mode.el`: major mode derived from `lisp-mode` for `.lia` files.
 
 ```elisp
