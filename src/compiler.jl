@@ -346,6 +346,7 @@ const SPECIAL = Dict{Symbol,Function}()
 # of non-lists is flat, `[x 1 y 2]` = `((x 1) (y 2))`.
 const BRACKET_POS = Dict("lambda" => 1, "defun" => 2, "defmacro" => 2, "defgeneric" => 2,
                          "defmethod" => 2, "dotimes" => 1, "dolist" => 1,
+                         "dotimes-1" => 1, "doindex" => 1,
                          "multiple-value-bind" => 1, "let*" => 1,
                          "do" => 1, "do*" => 1)
 
@@ -1170,6 +1171,22 @@ end
              _loop_body(_body_or_nil(a[2:end], _bind(be, [v]))))
     end
 end
+# (doindex [i coll] body... ) and (dotimes-1 [i n] body...): index loops with Julia's 1-based
+# indices. An optional third element of the spec is a result form, evaluated after the loop.
+function _index_loop(who, a, e, range)
+    _arity(who, a, 1, typemax(Int))
+    spec = a[1]
+    _islist(spec) && length(spec.args) in (2, 3) && spec.args[1] isa Symbol ||
+        throw(CompileError("$who: (var $(who == "doindex" ? "coll" : "n")) expected"))
+    v = kebab_to_snake(spec.args[1])
+    src = compile_form(spec.args[2], e)
+    loop = _nil_block(e) do be
+        Expr(:for, Expr(:(=), v, range(src)), _loop_body(_body_or_nil(a[2:end], _bind(be, [v]))))
+    end
+    length(spec.args) == 3 ? Expr(:block, loop, compile_form(spec.args[3], e)) : loop
+end
+@special "doindex" a e _index_loop("doindex", a, e, c -> Expr(:call, :eachindex, c))
+@special "dotimes-1" a e _index_loop("dotimes-1", a, e, n -> Expr(:call, :(:), 1, n))
 @special "dolist" a e begin
     _arity("dolist", a, 1, typemax(Int))
     spec = a[1]
