@@ -52,4 +52,23 @@ using Lia
         @test cmp("(let ((x 1)) (declare (type fixnum x)) x)") ==
               Lia.compile_form(read_string("(let ((x 1)) (declare (type fixnum x)) x)"), Lia.new_env())
     end
+
+    @testset "typed parameters (x type)" begin
+        @test ev("(defn dot8 [(x (vector double-float)) (y (vector double-float))] (+ (first x) (first y))) (dot8 [1.0] [2.0])") == 3.0
+        @test ev("(defun f8 ((x fixnum) &optional (y 2)) (+ x y)) (f8 1 5)") == 6
+        @test ev("((fn [(x fixnum)] (* x 2)) 4)") == 8
+        @test ev("(defn- p8 [(x fixnum)] x) (p8 3)") == 3
+        @test_throws MethodError ev("(defn g8 [(x fixnum)] x) (g8 1.5)")
+        @test ev("(defstruct pt8 x y) (defn px8 [(p pt8)] (pt8-x p)) (px8 (make-pt8 :x 3 :y 4))") == 3
+        # edge cases
+        @test ev("(defn m8 [(x fixnum) y::fixnum] (+ x y)) (m8 1 2)") == 3
+        @test ev("(defn k8 [(x fixnum) &key (z 10)] (+ x z)) (k8 1 :z 5)") == 6
+        @test ev("(defn r8 [(x fixnum) &rest xs] (+ x (length xs))) (r8 1 2 3)") == 3
+        @test ev("(defn o8 [(x fixnum) &optional (y::fixnum 2)] (+ x y)) (o8 1)") == 3
+        @test ev("(defn v8 [(x (vector double-float))] (length x)) (v8 [1.0 2.0])") == 2
+        @test_throws MethodError ev("(defn w8 [(x (vector double-float))] x) (w8 [1 2])")
+        @test_throws Exception ev("(defn bad8 [(x fixnum extra)] x)")
+        @test_throws Exception ev("(defn bad9 [(1 fixnum)] 1)")
+        @test_throws Exception ev("(defn dup8 [(x fixnum) x] x)")
+    end
 end

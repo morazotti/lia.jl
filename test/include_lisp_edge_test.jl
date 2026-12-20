@@ -55,7 +55,7 @@ using Lia
         end
 
         @testset "macros defined in one file work in the file that loads it" begin
-            w("mac/m.lisp", "(defmacro triplo (x) `(* 3 ,x))\n(defmacro dup (x) `(triplo (+ ,x ,x)))\n")
+            w("mac/m.lisp", "(defmacro triplo (x) `(* 3 ~x))\n(defmacro dup (x) `(triplo (+ ~x ~x)))\n")
             w("mac/u.lisp", "(load \"m\")\n(defun g (x) (dup x))\n")
             m = host(); inc(m, joinpath(tmp, "mac", "u"))
             @test Core.eval(m, :(g(2))) == 12

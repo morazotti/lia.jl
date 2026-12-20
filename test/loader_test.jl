@@ -39,7 +39,7 @@ end
     env = new_env()
     # defmacro and defun used in the following forms, in the same text
     src = """
-    (defmacro twice (x) `(progn ,x ,x))
+    (defmacro twice (x) `(progn ~x ~x))
     (defvar n 0)
     (defun bump () (twice (setf n (+ n 1))) n)
     (bump)
@@ -134,7 +134,7 @@ end
     @test x isa Expr
     @test Lia.print_str(x) == ":(1 + 2)"
     # uses the session env: already defined macros
-    load_string("(defmacro dobra (x) `(* 2 ,x))", env)
+    load_string("(defmacro dobra (x) `(* 2 ~x))", env)
     @test Lia.print_str(load_string("(compile-form '(dobra 4))", env)) == ":(2 * 4)"
     # does not evaluate
     load_string("(defvar *n* 0)", env)

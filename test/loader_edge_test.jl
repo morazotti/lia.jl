@@ -4,13 +4,13 @@ using Lia
 @testset "loader (edge cases): World Age" begin
     env = new_env()
     # macro defined by a macro, used by another macro, in the same load
-    @test load_string("(defmacro a (x) `(+ ,x 1)) (defmacro b (x) `(a (a ,x))) (b 1)", env) == 3
+    @test load_string("(defmacro a (x) `(+ ~x 1)) (defmacro b (x) `(a (a ~x))) (b 1)", env) == 3
     # redefining a macro applies to the following forms
     @test load_string("(defmacro m1 () 1) (defmacro m1 () 2) (m1)", env) == 2
     # forward reference inside defun (resolved at call time)
     @test load_string("(defun f () (g)) (defun g () 9) (f)", env) == 9
     # macro that generates a defun, and its use right after
-    @test load_string("(defmacro mk (n) `(defun ,n () 5)) (mk five) (five)", env) == 5
+    @test load_string("(defmacro mk (n) `(defun ~n () 5)) (mk five) (five)", env) == 5
     # defmacro and its use inside the same progn
     @test load_string("(progn (defmacro pm () 3) (pm))", env) == 3
     @test load_string("(defvar v 1) (setf v 2) v", env) == 2

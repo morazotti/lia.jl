@@ -33,6 +33,10 @@ A session has its own environment (own definitions and `*1 *2 *3 *e`, as in the
 REPL). Without `session`, `eval` uses the connection's default session, created
 at the first `eval`. `clone` creates others. Sessions die with their connection.
 
+Evals of different sessions (and connections) are accepted at the same time, but run one
+at a time, server-wide, because the capture of `stdout` is global: an `eval` waits for a
+slow one in another session. The `id` keeps the messages of each request apart.
+
 ## Ops
 
 ### `eval`
@@ -66,7 +70,9 @@ others wait.
 
 `interrupt-id` is the `id` of an `eval` in progress (optional `session`).
 Cancels it; the `eval` ends with `["done","interrupted"]`. If nothing is running
-with that id, the status is `["done","session-idle"]`.
+with that id, the status is `["done","session-idle"]`. An `interrupt` only reaches the
+session it names (the default one without `session`): for an `eval` of another session
+it answers `session-idle` and the `eval` goes on.
 
 Limit: the interruption is delivered at a yield point of the Julia task (`sleep`,
 I/O, waiting for a `Channel`/`Task`...). A loop that computes without ever
@@ -83,7 +89,8 @@ Returns `new-session`.
 
 ### `close`
 
-With `session`: closes that session. Without: closes the connection.
+With `session`: closes that session (the others of the connection live on; closing it
+again, or using it afterwards, is an error). Without: closes the connection.
 
 ### `load-file`
 
@@ -94,7 +101,7 @@ messages. On error: `ex`, `line`, `column`, `file` (the real path) and status
 
 ### `complete`
 
-`prefix` (string; optional `limit`, default 1000). Response `completions`: a list of
+`prefix` (string; optional `limit`, default 1000). Names are in Lia spelling (`zzq_foo` is `zzq-foo`; `_` and `-` in `prefix` match alike). Response `completions`: a list of
 `{"candidate", "type", "symbol"}`, sorted. Sources: special forms, macros, names defined
 in the session, Lia core functions and the Julia names of `Base` and of the session's
 module (`sqr` → `sqrt`). `type` is `function`, `macro`, `special-form`, `variable`,
@@ -125,8 +132,9 @@ are not recorded. For a Julia function, the methods (up to 20) with `kind`
 
 ## Errors
 
-A bad request (not JSON, unknown `op`, unknown session) gets a message with `err`
-and `status` `["done","error"]`. Errors in the evaluated code, or in the server, never
+A bad request (not JSON, a truncated line, unknown `op`, unknown session, a missing or
+wrongly typed argument) gets a message with `err` and `status` `["done","error"]`.
+Blank lines are ignored. Errors in the evaluated code, or in the server, never
 end it or the connection.
 
 ## From Julia

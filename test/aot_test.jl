@@ -27,7 +27,7 @@ end
     @testset "(load) becomes include; macros work across files; only recompiles what changed" begin
         mktempdir() do tmp
             src = joinpath(tmp, "src"); mkpath(joinpath(src, "sub"))
-            write(joinpath(src, "sub", "util.lisp"), "(defmacro dobra (x) `(* 2 ,x))\n(defun inc (x) (+ x 1))\n")
+            write(joinpath(src, "sub", "util.lisp"), "(defmacro dobra (x) `(* 2 ~x))\n(defun inc (x) (+ x 1))\n")
             write(joinpath(src, "main.lisp"), "(load \"sub/util\")\n(format t \"~a~%\" (inc (dobra 20)))\n")
             out = joinpath(tmp, "out", "main.jl")
             res = compile_lisp(joinpath(src, "main.lisp"); out)
@@ -45,7 +45,7 @@ end
             @test basename.(res.written) == ["main.jl"]
             @test run_compiled(out) == "3\n"
             # the dependency changes: both change
-            write(joinpath(src, "sub", "util.lisp"), "(defmacro dobra (x) `(* 3 ,x))\n(defun inc (x) (+ x 1))\n")
+            write(joinpath(src, "sub", "util.lisp"), "(defmacro dobra (x) `(* 3 ~x))\n(defun inc (x) (+ x 1))\n")
             res = compile_lisp(joinpath(src, "main.lisp"); out)
             @test run_compiled(out) == "4\n"
         end

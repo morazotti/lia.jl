@@ -26,7 +26,7 @@ function new_main(args::AbstractVector{<:AbstractString})
     mkpath(joinpath(name, "src"))
     write(joinpath(name, "Project.toml"), "name = \"$name\"\nuuid = \"$(_uuid4())\"\nversion = \"0.1.0\"\n")
     write(joinpath(name, "src", "main.lia"), """
-        (defun main []
+        (defn main []
           (println "Hello from $name"))
 
         (main)

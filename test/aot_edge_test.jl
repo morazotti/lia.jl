@@ -63,7 +63,7 @@ end
 
     @testset "macro and defvar from one file work in the other" begin
         mktempdir() do d
-            _wr(d, "m.lisp", "(defvar *k* 3)\n(defmacro vezes-k (x) `(* *k* ,x))\n")
+            _wr(d, "m.lisp", "(defvar *k* 3)\n(defmacro vezes-k (x) `(* *k* ~x))\n")
             _wr(d, "main.lisp", "(load \"m\")\n(setf *k* 4)\n(print (vezes-k 5))\n")
             _same(d)
         end
@@ -74,7 +74,7 @@ end
             _wr(d, "main.lisp", """
                 (print [1 2 3]) (print (matrix [[1 2] [3 4]])) (print {:a 1}) (print (complex 1 2))
                 (print "a\$b \\\\ \\n \\"q\\" é α") (print #\\newline) (print 1.5e300) (print (/ 1 3))
-                (defmacro quadrado (x) (let ((g (gensym))) `(let ((,g ,x)) (* ,g ,g))))
+                (defmacro quadrado (x) (let ((g (gensym))) `(let ((~g ~x)) (* ~g ~g))))
                 (print (quadrado 7))
                 (defun α (x) (+ x 1)) (defun foo-bar! (x) x) (print (foo-bar! (α 1)))
                 """)

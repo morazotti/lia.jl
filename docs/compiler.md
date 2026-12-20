@@ -34,9 +34,83 @@ across calls to keep definitions. Invalid-form errors are `CompileError`.
 - `t` is `true` and `nil` is `nothing`.
 - Only `nil` and `false` are falsy; any other value (including `0`) is truthy.
 - Symbols starting with `@` are Julia macros: `(@time (f x))` calls `@time`.
-- `(:k map)` and `(:k map default)` look up the key in a `Dict`:
-  `(:b {:a 1} 0)` gives `0`.
+- `(get coll key)` and `(get coll key default)` look up a key in a `Dict` (or an index in a
+  vector, Julia's, from 1): `(get {:a 1} :b 0)` gives `0`; a missing key is `nil`. A keyword is
+  **not** a function: `(:a m)` is a compile error that points to `(get m :a)`.
+  `get` also reads a **struct** by field name: `(get a :p)` is `a.p` (kebab-case names, `:my-x` is
+  `my_x`; a string works too), and `(get a :p default)` gives the default if there is no such
+  field. `(assoc a :p v ...)` returns a **copy** of the struct with the fields set; an unknown
+  field is an `ArgumentError`.
+  `assoc!` does the same **in place** on a `Dict`, a vector or a mutable struct (it returns the
+  collection; an immutable struct is an error: use `(setf a (assoc a ...))`). `(update coll key f args...)`
+  is `(assoc coll key (f old args...))`, and `update!` is its in-place twin.
 - `[...]` and `#nA(...)` become a vector and a matrix; `{...}` becomes a `Dict`.
+
+## Clojure syntax
+
+The surface is Clojure's, over the same compiler. There are no new data
+structures: `[...]` is still a Julia `Vector`, `{...}` a `Dict`, and `setf`
+mutates in place. The older Common Lisp forms (`defun`, `lambda`, `(let ((x 1)) ...)`,
+`dolist`, `dotimes`) still work.
+
+```clojure
+(defn add "Sums two numbers." [a b] (+ a b))
+(defn area
+  ([r] (area r 1))                  ; one clause per arity
+  ([r k] (* k r r)))
+(defn- helper [x] (inc x))          ; same as defn
+(def answer 42)                     ; global, re-evaluated every time
+(def answer "the answer" 42)        ; with a docstring
+
+(map (fn [x] (* x x)) [1 2 3])      ;=> [1, 4, 9]
+(fn fact [n] (if (< n 2) 1 (* n (fact (dec n)))))   ; the name is bound in the body
+(defn f [a & more] more)            ; & is &rest
+```
+
+| Form | What it does |
+|------|--------------|
+| `(defn name ["doc"] [params] f...)` | defines a function; several `([params] f...)` clauses define one method per arity |
+| `(defn- name ...)` | the same as `defn` (there is no privacy) |
+| `(fn [params] f...)`, `(fn name [params] f...)` | anonymous function; with a name it can call itself |
+| `(def name ["doc"] [value])` | global variable, assigned every time it is evaluated |
+| `(if-not test then [else])`, `(when-not test f...)` | negated `if` and `when` |
+| `(if-let [x test] then [else])`, `(when-let [x test] f...)` | bind `x` to `test`; run the branch only if it is truthy |
+| `(loop [i 0 acc 1] f...)` and `(recur a b)` | iteration; the bindings are sequential |
+| `(doseq [x xs y ys] f...)` | nested iteration, the last binding innermost |
+| `(for [x xs :when (p x) y ys] expr)` | eager comprehension: returns a vector |
+| `(get coll key [default])` | lookup, see [Names](#names) |
+| `(setf (get m :k) v)` | `m[:k] = v` |
+
+```clojure
+(loop [i 0 acc 1]
+  (if (< i 5) (recur (inc i) (* acc 2)) acc))    ;=> 32
+
+(defn sum-to [n]                                  ; recur in a defn goes back to its start
+  (loop [i 0 s 0] (if (> i n) s (recur (inc i) (+ s i)))))
+(defn count-down [n] (if (pos? n) (recur (dec n)) :done))
+
+(doseq [x [1 2] y [10 20]] (println x y))
+(for [x [1 2 3 4] :when (odd? x)] (* x x))        ;=> [1, 9]
+(let [m {:a 1}] (setf (get m :b) 2) m)
+```
+
+- `recur` is a jump: it must be in tail position of its `loop`, `fn` or `defn`,
+  with as many arguments as bindings. Outside any of them, or inside a nested
+  `fn`, it is a `CompileError`. A `defn` with `&rest`, `&optional` or `&key`
+  parameters cannot use `recur` (use `loop`). `(loop ...)` with a vector first
+  is this form; any other `loop` is the [Common Lisp one](loop.md).
+- The core has the Clojure names `inc`, `dec`, `count`, `conj`, `assoc`,
+  `dissoc` and the predicates `nil?`, `some?`, `zero?`, `pos?`, `neg?`, `even?`,
+  `odd?`, `empty?`, `number?`, `string?`, `keyword?`, `vector?`, `map?`, `fn?`,
+  `contains?`. `conj`, `assoc` and `dissoc` return a **copy**; `push!`, `setf` and
+  `delete!` mutate.
+- The reader: `~x` and `~@x` replace `,x` and `,@x`; the comma is whitespace
+  (`[1, 2, 3]` is `[1 2 3]`); `#_ form` discards the next form. See
+  [reader.md](reader.md).
+
+Known gaps: two `:when` in the same `for` binding fail with a Julia syntax
+error; `:when` in `doseq` is a `CompileError`; `(empty? {})` raises
+`ArgumentError`; `recur` outside tail position is not rejected.
 
 ## Forms
 
@@ -47,9 +121,19 @@ across calls to keep definitions. Invalid-form errors are `CompileError`.
 | `(progn f...)` | evaluates in order, returns the last |
 | `(when test f...)`, `(unless test f...)` | `if` without else, with a body |
 | `(and ...)`, `(or ...)`, `(not x)` | logical; `and`/`or` return the value, not just `t`/`nil` |
-| `(cond (test f...)... (t f...))` | several tests; `(cond (x))` returns the value of `x` |
-| `(let ((x 1) (y 2)) f...)` | **parallel** bindings: an init does not see the names of the same `let` |
+| `(cond test expr ... :else expr)` | Clojure's `cond`: flat test/expression pairs; `:else` (or `true`) is the default; no match gives `nil`; an odd number of forms is an error |
+| `(let [x 1 y (+ x 1)] f...)` | Clojure's `let`: **sequential** bindings in a vector (a `let*`) |
+| `(let ((x 1) (y 2)) f...)` | the CL `let` (a list, or a vector of lists): **parallel**, an init does not see the names of the same `let` |
 | `(let* ((x 1) (y (+ x 1))) f...)` | sequential bindings |
+| `(do f...)` | evaluates in order, returns the last (`progn`); a `do` with a binding list of lists and an end-test list is the CL iteration, below |
+| `(fn [params] f...)`, `(fn name [params] f...)` | anonymous function; the optional `name` is bound inside the body, for recursion. `(lambda (params) f...)` is the same |
+| `(defn name [params] [doc] f...)` | defines a global function; `[x & rest]` for varargs; a docstring may come right after the name. `(defn name ([x] ...) ([x y] ...))` defines one method per arity. `(defun name (params) f...)` is the same; `defn-` is `defn` (there are no private names) |
+| `(def name [doc] [value])` | a global, re-evaluated each time (like `defparameter`) |
+| `(loop [i 0 acc 1] f...)` and `(recur a b)` | an explicit loop: `recur` jumps back with new values, in tail position of its `loop`, or of a `fn`/`defn` (then it restarts the function). Bindings are sequential; each iteration gets fresh variables, so closures capture them. No stack growth. A `loop` that starts with a `[` is this one; any other is [CL's loop](loop.md) |
+| `(doseq [x xs y ys] f...)` | nested iteration; `dolist`/`dotimes` do the same for one variable (`(dotimes [i n] ...)` counts from `0` to `n-1`; for 1-based indices use `dotimes-1` or `doindex`) |
+| `(for [x xs :when (p x) y ys] expr)` | an eager comprehension: returns a `Vector` |
+| `(if-not c a [b])`, `(when-not c f...)`, `(if-let [x e] a [b])`, `(when-let [x e] f...)` | as in Clojure: `x` is bound only if `e` is truthy |
+| `(match x pattern expr ... :else expr)` | pattern matching, see [match](#match) |
 | `(lambda (params) f...)` | anonymous function |
 | `(defun name (params) [doc] f...)` | defines a global function |
 | `(defmacro name (params) [doc] f...)` | defines a macro (see below) |
@@ -57,21 +141,24 @@ across calls to keep definitions. Invalid-form errors are `CompileError`.
 | `(defparameter name [value])` | global; always redefines |
 | `(setf place value ...)`, `(setq ...)` | assigns, accepts several pairs |
 | `(dotimes (i n) f...)` | repeats with `i` from `0` to `n-1` |
+| `(dotimes-1 [i n [result]] f...)` | like `dotimes`, but `i` runs from `1` to `n` (inclusive), Julia's indices; the optional result form is evaluated after the loop |
+| `(doindex [i coll [result]] f...)` | `i` runs over the valid indices of `coll` (`eachindex`: `1..n` in a vector, every linear index in a matrix), so `(aref coll i)` never goes out of bounds |
 | `(dolist (x seq) f...)` | iterates over `seq`; `nil` is the empty list |
 | `(while test f...)` | repeats while `test` is truthy |
 | `(do ((var init [step])...) (test result...) f...)` | iterates with parallel steps; `do*` steps in sequence |
-| `(case key (keys f...)... (t f...))` | `keys` is one key or a list of keys, compared with `eql`; `t` or `otherwise` is the default; no match gives `nil` |
-| `(ecase key ...)` | like `case`, but an error when nothing matches |
+| `(case key k1 expr (k2 k3) expr ... [default])` | Clojure's `case`: a key or a list of keys (`k2 k3`) per expression, compared with `eql` (`1` and `1.0` differ); the last odd form is the default; without one, no match is an error |
 | `(prog1 a f...)`, `(prog2 a b f...)` | evaluate in order, return the first / second value |
 | `(block name f...)`, `(return-from name v)`, `(return v)` | see [block](#block-return-from-and-return) |
 | `(values a b...)`, `(multiple-value-bind ...)` | see [multiple values](#multiple-values) |
+| `(destructuring-bind pattern seq ...)` | see [destructuring](#destructuring) |
 | `(incf place [n])`, `(decf place [n])` | adds or subtracts (default 1) in place; works on any `setf` place |
+| `(push x place)` | prepends `x` to the sequence in `place`: `(setf place (append (vector x) place))`. Builds a new vector (it is not O(1) like a cons); `nil` is the empty sequence. `place` subforms are evaluated twice. Works on any `setf` place (variable, `aref`, `gethash`, mutable struct slot); an immutable struct slot is a `CompileError` |
 | `(loop ...)` | see [loop.md](loop.md) |
 | `(handler-case ...)`, `(restart-case ...)`... | see [conditions.md](conditions.md) |
 | `(with-open-file (s path ...) f...)` | see [files](#files) |
 | `(apply f a b seq)` | calls `f` with the arguments and the contents of `seq` |
-| `(make-hash-table)` | `Dict()` |
-| `(gethash key table [default])` | `get(table, key, default)`; without a default, `nil` |
+| `(get coll key [default])` | `get(coll, key, default)`; without a default, `nil` (and `(get nil k)` is `nil`) |
+| `(make-hash-table)`, `(gethash key table [default])` | `Dict()` and `get`, kept from CL |
 | `(-> x (f a) g)` | `(g (f x a))`: `x` goes in as the first argument |
 | `(->> x (f a) g)` | `(g (f a x))`: `x` goes in as the last argument |
 
@@ -95,6 +182,13 @@ shared variable.
 - `&key` becomes a Julia keyword argument; see "Keyword arguments in calls" below.
 - `x::T` declares a parameter's type: `(defun f (x::Int) x)`. `T` can be any
   [type specifier](#types).
+- `(x T)` is the same as `x::T`, for required parameters of `defn`, `defun`,
+  `defn-` and `fn`: `(defn dot [(x (vector double-float)) (y (vector double-float))] ...)`.
+  `T` can be any type specifier, including `defstruct` names. As in `defmethod`
+  the pair is `(name type)`, but here it is a type annotation (a Julia `::T`
+  in the signature), not a user-chosen dispatch specializer. After `&optional`
+  and `&key`, `(name default)` keeps its meaning; to type those, write
+  `(x::T default)`.
 - A repeated parameter name or a misplaced `&rest` is a `CompileError`.
 
 ### Keyword arguments in calls
@@ -375,6 +469,39 @@ multiple values too.
 returns several values can be called as an ordinary one: the caller gets the
 tuple.
 
+## Destructuring
+
+`destructuring-bind` takes a list or vector apart by a pattern, as in Common Lisp. The
+sequence can be a vector, a tuple or a list; patterns nest, and `&optional`, `&rest` (or
+Clojure's `&`) work as in a parameter list. `nil` and `_` skip an element.
+
+```lisp
+(destructuring-bind (a (b c) &optional (d 0) &rest r) [1 [2 3] 4 5 6]
+  [a b c d r])                                  ;=> [1, 2, 3, 4, [5, 6]]
+(destructuring-bind [x _ z] [1 2 3] (+ x z))    ;=> 4
+```
+
+`destructuring-bind` is strict: a missing required element, or an extra one when the
+pattern has no `&rest`, raises an `ArgumentError` that names the pattern. An `&optional`
+element is `nil` when missing, or its default `(var default)`; the default can use the
+earlier variables. `&rest` is a `Vector` of what is left (empty when nothing is); it can itself be
+a pattern, `(a &rest (b c))`.
+
+The binding forms take the same patterns, in the place of a name. There the match is
+lenient, as in `loop`: a missing element is `nil` and the extra ones are dropped.
+
+```lisp
+(let [[a b] [1 2]] (+ a b))                     ; a pattern in a [name value ...] vector
+(let* [[a b] [1 2] c (+ a b)] c)                ;=> 3
+(let (((a b) [1 2]) (c 3)) [a b c])             ; the list form: ((pattern init) ...)
+(dolist [(k v) pairs] (print k v))              ; the pattern in place of the variable
+(dolist [[k [x y]] items] ...)
+```
+
+`let` evaluates every init before binding anything, patterns included. In the flat
+`[name value ...]` form a `(a b)` list is a name with an init, so write a pattern there as a
+vector, `[a b]`. A pattern cannot bind a special variable. For `loop`'s own patterns see [loop.md](loop.md).
+
 ## Files
 
 ```lisp
@@ -496,11 +623,11 @@ Julia's dot syntax:
 forms; what it returns is compiled in place of the call.
 
 ```lisp
-(defmacro unless2 (c a b) `(if ,c ,b ,a))
+(defmacro unless2 (c a b) `(if ~c ~b ~a))
 (unless2 false 1 2)    ;=> 1
 ```
 
-- Quasiquote: `` ` `` with `,` (inserts the value) and `,@` (inserts the elements
+- Quasiquote: `` ` `` with `~` (inserts the value) and `~@` (inserts the elements
   of a list; `nil` inserts nothing). Nested quasiquotes are accepted.
 - **Macros are not hygienic**, as in Common Lisp: the compiler renames nothing.
   For a temporary variable inside the macro, use `gensym`.
@@ -518,5 +645,35 @@ forms; what it returns is compiled in place of the call.
 
 - `(let ((t 1)) t)` ignores the binding of `t`: `t` is always `true`.
 - `(+)` with no arguments fails: Julia has no `+()`.
-- `,@` accepts a value that is not a list (`,@5` becomes the element `5`).
+- `~@` accepts a value that is not a list (`~@5` becomes the element `5`).
 - `(map)` with no arguments leaks Julia's `MethodError` instead of `CompileError`.
+
+
+## match
+
+`(match scrutinee pattern expr ... [:else expr])` is a macro of the core. It expands into a `let`
+that evaluates the scrutinee once, and a `cond`, that is, a chain of `if`/`elseif`: no runtime
+machinery, so it costs what the hand-written conditional costs (`bench/match_bench.jl` measures the
+two side by side). A pattern is:
+
+| Pattern | Matches |
+|---------|---------|
+| `_` or `t` | anything, binds nothing |
+| a symbol | anything, and binds the symbol to the value in the expression |
+| `(or p1 p2 ...)` | any of the alternatives (a symbol inside an `or` matches anything and binds nothing) |
+| a literal: number, string, character, `:keyword`, `nil`, `true`/`false` | a value `==` to it |
+
+```lisp
+(match n
+  0          :zero
+  (or 1 2 3) :few
+  x          (* x 2))          ; the symbol binds
+
+(match [a b]                    ; several scrutinees: a vector of patterns per clause
+  [0 _]  :first-zero
+  [x 0]  x
+  :else  nil)
+```
+
+Without a matching clause and without `:else` the value is `nil`. There is no destructuring of
+vectors or dictionaries in patterns (a `[...]` or `{...}` pattern is a compile error).
