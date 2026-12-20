@@ -265,12 +265,66 @@ function _read_radix!(r::PosReader, base::Int, line, col, name)
     typemin(Int) <= v <= typemax(Int) ? Int(v) : v
 end
 
+# ---- anonymous functions: #(... % ...) ---------------------------------------
+
+# While the body of a #(...) is read, `true`: a nested #(...) is an error, as in Clojure.
+const ANON_FN_ACTIVE = Ref(false)
+
+# The parameters a #(...) body uses: the highest %N, and whether %& appears.
+mutable struct AnonArgs
+    max::Int
+    rest::Bool
+end
+
+_anon_param(n::Int) = Symbol("%", n)
+
+# Replaces %, %N and %& by parameter symbols, recording which were seen.
+function _anon_subst(x, a::AnonArgs, line, col)
+    if x isa Symbol
+        s = String(x)
+        s == "%" && (a.max = max(a.max, 1); return _anon_param(1))
+        s == "%&" && (a.rest = true; return Symbol("%&"))
+        m = match(r"^%(\d+)$", s)
+        if m !== nothing
+            n = parse(Int, m[1])
+            n >= 1 || throw(ReaderError("invalid parameter %0 in #(...): parameters start at %1", line, col))
+            a.max = max(a.max, n)
+            return x
+        end
+        x
+    elseif x isa Expr
+        Expr(x.head, [_anon_subst(y, a, line, col) for y in x.args]...)
+    elseif x isa Vector
+        Any[_anon_subst(y, a, line, col) for y in x]
+    elseif x isa Dict
+        Dict{Any,Any}(_anon_subst(k, a, line, col) => _anon_subst(v, a, line, col) for (k, v) in x)
+    else
+        x
+    end
+end
+
+# After "#(": reads the body up to ")" and returns (fn [%1 ... &rest %&] (body...)).
+function _read_anon_fn!(r::PosReader, line, col)
+    ANON_FN_ACTIVE[] && throw(ReaderError("nested #(...) is not allowed", line, col))
+    ANON_FN_ACTIVE[] = true
+    items = try
+        first(_read_seq!(r, ')', "anonymous function #(...)"))
+    finally
+        ANON_FN_ACTIVE[] = false
+    end
+    a = AnonArgs(0, false)
+    body = Expr(:list, [_anon_subst(x, a, line, col) for x in items]...)
+    params = Any[_anon_param(i) for i in 1:a.max]
+    a.rest && push!(params, Symbol("&rest"), Symbol("%&"))
+    Expr(:list, :fn, params, body)
+end
+
 function _read_hash!(r::PosReader)
     line, col = r.line, r.col
     _next!(r)
     c = _peek(r)
     if c == '('
-        throw(ReaderError("#(...) was removed: write [...] for a vector", line, col))
+        _next!(r); _read_anon_fn!(r, line, col)
     elseif c == '\''
         _next!(r)
         _read_form!(r, nothing, "form after #'", line, col)

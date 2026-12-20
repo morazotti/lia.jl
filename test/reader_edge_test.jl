@@ -7,6 +7,13 @@ using Lia: read_string, read_all, ReaderError
 const rse = read_string
 Le(args...) = Expr(:list, args...)
 
+# `==` on an Expr is false when an argument is a Vector, so compare forms structurally.
+same(a::Expr, b::Expr) = a.head === b.head && length(a.args) == length(b.args) &&
+    all(same(x, y) for (x, y) in zip(a.args, b.args))
+same(a::AbstractVector, b::AbstractVector) = length(a) == length(b) && all(same(x, y) for (x, y) in zip(a, b))
+same(a::AbstractDict, b::AbstractDict) = length(a) == length(b) && all(haskey(b, k) && same(v, b[k]) for (k, v) in a)
+same(a, b) = isequal(a, b)
+
 # (line, column) of the error, or nothing if it is not a ReaderError.
 errpos(s) = try rse(s); nothing catch e; e isa ReaderError ? (e.line, e.col) : nothing end
 
@@ -66,11 +73,29 @@ errpos(s) = try rse(s); nothing catch e; e isa ReaderError ? (e.line, e.col) : n
         @test rse("Σ") !== rse("σ")                  # case-sensitive in Unicode
     end
 
-    @testset "removed #(, #nA and #c" begin
-        for t in ("#(1 2)", "#2A((1 2)(3 4))", "#1A(1 2 3)", "#2A", "#0A(1)", "#2", "#c(1 2)", "#C(1 2)")
+    @testset "removed #nA and #c" begin
+        for t in ("#2A((1 2)(3 4))", "#1A(1 2 3)", "#2A", "#0A(1)", "#2", "#c(1 2)", "#C(1 2)")
             @test_throws ReaderError rse(t)
         end
         @test errpos("#2A((1 2)(3))") == (1, 1)
+    end
+
+    @testset "anonymous functions #(...)" begin
+        p(n) = Symbol("%", n)
+        @test same(rse("#(foo)"), Le(:fn, Any[], Le(:foo)))
+        @test same(rse("#(+ % 1)"), Le(:fn, Any[p(1)], Le(:+, p(1), 1)))
+        @test same(rse("#(+ %1 %2)"), Le(:fn, Any[p(1), p(2)], Le(:+, p(1), p(2))))
+        @test same(rse("#(f %3)"), Le(:fn, Any[p(1), p(2), p(3)], Le(:f, p(3))))   # the highest %N sets the arity
+        @test same(rse("#(apply + %&)"), Le(:fn, Any[Symbol("&rest"), Symbol("%&")], Le(:apply, :+, Symbol("%&"))))
+        @test same(rse("#(+ %1 %&)"), Le(:fn, Any[p(1), Symbol("&rest"), Symbol("%&")], Le(:+, p(1), Symbol("%&"))))
+        @test same(rse("#(f [% 1] {:k %})"), Le(:fn, Any[p(1)], Le(:f, Any[p(1), 1], Dict{Any,Any}(QuoteNode(:k) => p(1)))))
+        @test same(rse("#(g (h %))"), Le(:fn, Any[p(1)], Le(:g, Le(:h, p(1)))))
+        @test same(rse("(map #(* % %) xs)"), Le(:map, Le(:fn, Any[p(1)], Le(:*, p(1), p(1))), :xs))
+        @test rse("%") === :%                      # outside #(...) it is an ordinary symbol
+        @test_throws ReaderError rse("#(+ %0 1)")
+        @test_throws ReaderError rse("#(+ % 1")
+        @test_throws ReaderError rse("#(a #(b))")   # nested
+        @test same(rse("#(+ % 1)"), Le(:fn, Any[p(1)], Le(:+, p(1), 1)))   # the nesting flag was reset by the error
     end
 
     @testset "ambiguous tokens" begin

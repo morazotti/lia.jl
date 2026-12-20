@@ -62,7 +62,8 @@ L(args...) = Expr(:list, args...)
         @test v isa Vector{Any} && v == Any[1, :x, 3]
         @test rs("[]") == Any[]
         @test rs("[1 [2 (f x)]]") == Any[1, Any[2, L(:f, :x)]]
-        @test_throws ReaderError rs("#(1 2)")   # removed: [1 2]
+        f = rs("#(+ % 1)")   # anonymous function; Expr == is false with a Vector argument, so compare the parts
+        @test f.head === :list && f.args[1] === :fn && f.args[2] == Any[Symbol("%1")] && f.args[3] == L(:+, Symbol("%1"), 1)
         d = rs("{:a 1 :b (f x)}")
         @test d isa Dict{Any,Any}
         @test d == Dict{Any,Any}(QuoteNode(:a) => 1, QuoteNode(:b) => L(:f, :x))
