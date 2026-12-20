@@ -49,6 +49,9 @@ In a `lia-mode` buffer:
 | `C-c C-b` | `lia-eval-buffer` | the whole buffer |
 | `C-c C-l` | `lia-load-file` | saves the buffer and loads its file on the server (`load-file`) |
 | `C-c C-c` | `lia-interrupt` | interrupts the evaluation in progress |
+| `M-.` | `lia-find-definition` | (not an evaluation) jumps to the definition of the symbol at point; see "Navigation" |
+| `C-c C-m` | `lia-macroexpand-1` | (not an evaluation) expands the macro call one step |
+| `C-c M-m` | `lia-macroexpand` | (not an evaluation) expands the macro call fully |
 | `C-c C-j` | `lia-compile-to-julia` | runs `lia compile` on the file, in a `compilation` buffer |
 
 The result appears as an overlay after the evaluated code (`=> 42`), in the echo
@@ -117,6 +120,22 @@ asks the server asynchronously (op `doc`), so typing never blocks, and shows
 nothing without a connection. `C-c C-d` (`lia-describe-symbol`) shows the full
 documentation in `*lia-doc*`.
 
+## Navigation and macroexpand
+
+`lia-nav.el` adds, in `lia-mode`:
+
+- `M-.` (`lia-find-definition`, an xref backend) jumps to the definition of the
+  symbol at point, asking the server (op `find-definition`). With several
+  definitions (`defmethod`s, Julia methods) xref lists them; locations whose file
+  does not exist are left out. `M-,` goes back. `xref-find-apropos` (`C-M-.`) works
+  on the names the server completes. Needs a connection.
+- `C-c C-d` (`lia-doc`, the same command as `lia-describe-symbol`) shows the
+  documentation of the symbol.
+- `C-c C-m` (`lia-macroexpand-1`) expands the macro call one step; `C-c M-m`
+  (`lia-macroexpand`) expands it fully. The form is the one starting at point,
+  otherwise the one before point. The result opens in `*lia-macroexpansion*`
+  (`lia-mode`, read-only; `q` closes it). An incomplete form is an error.
+
 ## The protocol
 
 The client in `lia-client.el` speaks the server's protocol: JSON, one object per
@@ -138,5 +157,6 @@ emacs -Q --batch -L emacs -L <julia-mode dir> -l emacs/lia-mode-test.el \
   -l emacs/lia-repl-test.el -l emacs/lia-complete-test.el -f ert-run-tests-batch-and-exit
 ```
 
-The tests against a real server (they need Julia) are in
-`emacs/lia-complete-real-test.el`.
+Navigation tests are in `lia-mode-test.el`. The tests against a real server (they
+need Julia) are in `emacs/lia-complete-real-test.el` and `emacs/lia-repl-use-test.el`;
+see `emacs/README.md` for the command that runs everything.
