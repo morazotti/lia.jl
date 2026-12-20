@@ -298,6 +298,10 @@ function _lambda_list(ll, env, decls=Dict{Symbol,Any}())
         elseif p === Symbol("&key"); mode = :key; continue
         end
         if mode === :req
+            # (x type): same as x::type (an annotation, not a dispatch specializer as in defmethod)
+            if _islist(p) && _head(p) !== :(::) && length(p.args) == 2 && p.args[1] isa Symbol
+                p = Expr(:list, :(::), p.args[1], p.args[2])
+            end
             e, n = _param(p, env, decls)
             push!(params, e); push!(names, n)
         elseif mode === :rest

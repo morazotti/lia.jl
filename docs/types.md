@@ -140,6 +140,7 @@ Declarations help by fixing the types of locals, returns and fields.
 - `reduce` infers a concrete type only with a literal `:initial-value` or
   `:from-end` and a single pair; an initial value of another type than the
   element type gives a small `Union`.
+- Type parameters with `x::T` or the pair `(x T)`: `(defn dot [(x (vector double-float)) ...] ...)`.
 - Declare accumulators (`(declare (type double-float s))`) so that `s` does not
   start as an `Int` and become a `Float64`, which makes it a `Union`.
 - Use `(declaim (optimize (safety 0)))` only after the code is correct: it

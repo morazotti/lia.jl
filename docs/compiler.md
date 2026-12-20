@@ -182,6 +182,13 @@ shared variable.
 - `&key` becomes a Julia keyword argument; see "Keyword arguments in calls" below.
 - `x::T` declares a parameter's type: `(defun f (x::Int) x)`. `T` can be any
   [type specifier](#types).
+- `(x T)` is the same as `x::T`, for required parameters of `defn`, `defun`,
+  `defn-` and `fn`: `(defn dot [(x (vector double-float)) (y (vector double-float))] ...)`.
+  `T` can be any type specifier, including `defstruct` names. As in `defmethod`
+  the pair is `(name type)`, but here it is a type annotation (a Julia `::T`
+  in the signature), not a user-chosen dispatch specializer. After `&optional`
+  and `&key`, `(name default)` keeps its meaning; to type those, write
+  `(x::T default)`.
 - A repeated parameter name or a misplaced `&rest` is a `CompileError`.
 
 ### Keyword arguments in calls
