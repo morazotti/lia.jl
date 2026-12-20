@@ -25,6 +25,7 @@ using Lia
     include("match_edge_test.jl")
     include("namespace_test.jl")
     include("eval_test.jl")
+    include("symbolic_test.jl")
     include("setf_user_test.jl")
     include("setf_user_edge_test.jl")
     include("types_test.jl")

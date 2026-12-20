@@ -64,3 +64,19 @@ symbols or strings.
 
 They are ordinary Julia `Pkg` operations, so they need network access when
 they download, and print Pkg's usual messages.
+
+## Example: symbolic simplifier
+
+`lib/symbolic.lia` converts a quoted expression to Symbolics.jl, simplifies it and
+converts it back. Symbolics is not a dependency of Lia: add it to your environment first
+(`(lia--add "Symbolics")`).
+
+```lisp
+(load "lib/symbolic.lia")
+(symbolic/simplify '(+ x x))             ; => [* 2 x]
+(symbolic/simplify '(* x (^ x 2)))       ; => [^ x 3]
+(symbolic/simplify '(- (^ x 2) (^ x 2))) ; => 0
+```
+
+Quoted lists are vectors, so the result is a vector whose first element is the operator;
+symbols become Symbolics variables.
