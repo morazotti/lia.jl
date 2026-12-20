@@ -228,6 +228,7 @@
     (should (= (length lia-complete-test--calls) 2))))
 
 (ert-deftest lia-complete/latex-works-without-connection ()
+  (skip-unless (featurep 'julia-mode-latexsubs))
   (let ((lia-client-current nil))
     (with-temp-buffer
       (insert "(f \\alp") (lia-mode)
