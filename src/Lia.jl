@@ -13,8 +13,11 @@ include("compiler.jl")
 include("loop.jl")
 include("types.jl")
 include("conditions.jl")
+include("clojure.jl")
+include("match.jl")
 include("core.jl")
 include("loader.jl")
+include("namespace.jl")
 include("aot.jl")
 include("new.jl")
 include("repl.jl")
@@ -25,7 +28,7 @@ include("pkgs.jl")
 function import_core!(mod::Module)
     Core.eval(mod, :(const __core__ = $Prelude))
     Core.eval(mod, Expr(:import, Expr(:(:), Expr(:., :., :__core__),
-                                      (Expr(:., n) for n in Prelude.core_names())...)))
+                                      (Expr(:., n) for n in vcat(Prelude.core_names(), Prelude.CONSTANTS))...)))
     mod
 end
 

@@ -20,6 +20,7 @@
 (require 'subr-x)
 (require 'lia-common)
 (require 'lia-client)
+(require 'lia-complete)
 
 (defcustom lia-jack-in-timeout 120
   "Seconds `lia-jack-in' waits for the server to start."
@@ -77,6 +78,7 @@
     (define-key map (kbd "C-c M-o") #'lia-repl-clear)
     (define-key map (kbd "C-c C-l") #'lia-repl-clear)
     (define-key map (kbd "C-c C-q") #'lia-quit)
+    (define-key map (kbd "C-c C-d") #'lia-describe-symbol)
     (define-key map (kbd "M-p") #'lia-repl-previous-input)
     (define-key map (kbd "M-n") #'lia-repl-next-input)
     (define-key map (kbd "C-<up>") #'lia-repl-previous-input)
@@ -94,6 +96,7 @@
   (setq-local lia-repl--output (point-max-marker))
   (setq-local lia-repl--input-start (point-max-marker))
   (setq-local lia-repl--history (make-ring lia-repl-history-size))
+  (lia-complete-setup)
   (lia-repl--read-history)
   (add-hook 'kill-buffer-hook #'lia-repl--write-history nil t)
   (add-hook 'kill-emacs-hook #'lia-repl--write-all-histories))
@@ -156,6 +159,7 @@
       (with-current-buffer buffer
         (lia-repl-handle response)
         (when (lia-client-done-p response)
+          (lia-complete-invalidate)
           (setq lia-repl--eval-id nil)
           (lia-repl--show-prompt))))))
 

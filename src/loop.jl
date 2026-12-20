@@ -246,6 +246,7 @@ mutable struct LoopGen
     hints::Vector{Any}      # (seq var) usable to sizehint the default collect
     entry::BlockEntry       # the loop's block (nil, or the `named` one)
     truth::Bool             # always/never present: the loop's value is t unless one of them fails
+    collects::Vector{Symbol}   # collect/append accumulators, finalized after the loop
 end
 
 _lbind!(g::LoopGen, v::Symbol) = (g.env = _bind(g.env, [v]); v)
@@ -261,7 +262,68 @@ _lbreak_if(c) = Expr(:if, c, Expr(:break))
 
 # runtime element of a destructured item: nil when missing
 _loop_nth(x, i::Int) = x === nothing ? nothing : i <= length(x) ? x[i] : nothing
-_loop_append!(acc, x) = append!(acc, _seq(x))
+# collect/append accumulators start as Union{}[] and widen to the first element's type (Any on a
+# mix), so a homogeneous loop yields a concrete Vector; the loop rebinds the accumulator.
+function _loop_push(acc::Vector{T}, x) where {T}
+    x isa T && return push!(acc, x)
+    T === Union{} && return push!(Vector{typeof(x)}(), x)
+    push!(convert(Vector{Any}, acc), x)
+end
+function _loop_append(acc::Vector{T}, x) where {T}
+    s = _seq(x)
+    isempty(s) && return acc
+    for y in s
+        acc = _loop_push(acc, y)
+    end
+    acc
+end
+_loop_final(acc::Vector{Union{}}) = Any[]
+_loop_final(acc) = acc
+
+# result of a comprehension-compiled collect: same typing rules as the accumulator (empty => Any[],
+# a non-concrete element type is re-narrowed to the elements' common type, else Any)
+_loop_comp(v::Vector{T}) where {T} =
+    isempty(v) ? Any[] : isconcretetype(T) ? v : foldl(_loop_push, v; init=Union{}[])
+# the iterable of `for v from A to|below B by S` with a positive step
+function _loop_range(from, lim, by, inclusive::Bool)
+    if from isa Integer && by isa Integer && lim isa Real && isfinite(lim)
+        inclusive && return from:by:(lim isa Integer ? lim : floor(Int, lim))
+    end
+    inclusive && return Iterators.takewhile(x -> x <= lim, Iterators.countfrom(from, by))
+    from isa Integer && lim isa Integer && by isa Integer && return from:by:(lim - 1)
+    Iterators.takewhile(x -> x < lim, Iterators.countfrom(from, by))
+end
+
+# does compiled code leave through return/goto (a return-from to any enclosing block or function)?
+# Lambdas and nested functions keep their own returns.
+_loop_exits(x) = false
+function _loop_exits(e::Expr)
+    e.head in (:return, :symbolicgoto) && return true
+    e.head in (:->, :function) && return false
+    any(_loop_exits, e.args)
+end
+
+# `(loop for v in S|from A to|below B [by N] collect F)`: a comprehension infers the element type
+# and avoids the per-element accumulator rebinding. nothing when the loop is not that shape or F
+# leaves the loop (return), which needs the while form.
+function _loop_comprehension(cs, g::LoopGen)
+    length(cs) == 2 || return nothing
+    f, c = cs
+    c isa LCollect && c.into === nothing || return nothing
+    if f isa LForIn && f.var isa Symbol
+        src = Expr(:call, _R(@__MODULE__, :_seq), compile_form(f.seq, g.env))
+    elseif f isa LForRange && f.limit !== nothing && !f.down && f.limkind in (:to, :below) &&
+           f.by isa Real && f.by > 0
+        src = Expr(:call, _R(@__MODULE__, :_loop_range), compile_form(f.from, g.env),
+                   compile_form(f.limit, g.env), f.by, f.limkind === :to)
+    else
+        return nothing
+    end
+    body = compile_form(c.form, _bind(g.env, [f.var]))
+    (g.entry.used[] || _loop_exits(body)) && return nothing
+    Expr(:call, _R(@__MODULE__, :_loop_comp),
+         Expr(:comprehension, Expr(:generator, body, Expr(:(=), f.var, src))))
+end
 
 # assignments binding the variables of `pat` (declared in g.env) to parts of `src`
 function _ldestruct!(out::Vector{Any}, g::LoopGen, pat, src)
@@ -365,7 +427,12 @@ end
 
 # accumulators: the default one is anonymous (and the loop's value); `into v` binds a user variable
 function _accumulator!(g::LoopGen, kind::Symbol, into)
-    init = kind === :collect ? Expr(:ref, :Any) : kind === :sum || kind === :count ? 0 : nothing
+    r = _accumulator_var!(g, kind, into)
+    kind === :collect && !(r in g.collects) && push!(g.collects, r)
+    r
+end
+function _accumulator_var!(g::LoopGen, kind::Symbol, into)
+    init = kind === :collect ? Expr(:ref, Union{}) : kind === :sum || kind === :count ? 0 : nothing
     if into !== nothing
         into in g.into && return into
         push!(g.into, into)
@@ -397,7 +464,7 @@ function _loop_emit!(c::LExtreme, g::LoopGen)
 end
 function _loop_emit!(c::LAppend, g::LoopGen)
     v = _accumulator!(g, :collect, c.into)
-    push!(g.body, Expr(:call, _R(@__MODULE__, :_loop_append!), v, compile_form(c.form, g.env)))
+    push!(g.body, Expr(:(=), v, Expr(:call, _R(@__MODULE__, :_loop_append), v, compile_form(c.form, g.env))))
 end
 function _loop_emit!(c::LAlways, g::LoopGen)
     g.truth = true
@@ -411,7 +478,7 @@ function _loop_emit!(c::LThereis, g::LoopGen)
 end
 function _loop_emit!(c::LCollect, g::LoopGen)
     v = _accumulator!(g, :collect, c.into)
-    push!(g.body, Expr(:call, _R(Base, :push!), v, compile_form(c.form, g.env)))
+    push!(g.body, Expr(:(=), v, Expr(:call, _R(@__MODULE__, :_loop_push), v, compile_form(c.form, g.env))))
 end
 function _loop_emit!(c::LSum, g::LoopGen)
     v = _accumulator!(g, :sum, c.into)
@@ -426,8 +493,6 @@ _loop_add(a, x) = a + x
 _loop_result(::_LoopZero) = 0
 _loop_result(a) = a
 
-_loop_hint(acc, n::Integer) = (sizehint!(acc, n); nothing)
-
 function _loop_expand(a, e::CEnv)
     name = nothing
     if length(a) >= 2 && _lkw(a[1]) === :named
@@ -436,21 +501,18 @@ function _loop_expand(a, e::CEnv)
         a = a[3:end]
     end
     benv, entry = _push_block(e, name, :label)
-    g = LoopGen(benv, Any[], Any[], Any[], Any[], Any[], nothing, Set{Symbol}(), Any[], entry, false)
+    g = LoopGen(benv, Any[], Any[], Any[], Any[], Any[], nothing, Set{Symbol}(), Any[], entry, false, Symbol[])
     if isempty(a) || !(a[1] isa Symbol)   # simple loop: (loop form...)
         all(_islist, a) || throw(CompileError("loop: expected a compound form or a loop keyword, got " *
                                               print_str(first(x for x in a if !_islist(x)))))
         push!(g.body, (compile_form(f, g.env) for f in a)...)
     else
-        for c in _loop_parse(Vector{Any}(a))
+        cs = _loop_parse(Vector{Any}(a))
+        fast = _loop_comprehension(cs, g)
+        fast === nothing || return fast
+        for c in cs
             _loop_emit!(c, g)
         end
-    end
-    pre = Any[]
-    if g.acc !== nothing && g.acc[1] === :collect && !isempty(g.hints)
-        # size hint: the first for-in / repeat bounds the number of iterations
-        h = g.hints[1]
-        push!(pre, Expr(:call, _R(@__MODULE__, :_loop_hint), g.acc[2], h))
     end
     loop = Expr(:while, true, _loop_body(Expr(:block, g.body..., g.steps...)))
     g.truth && g.acc !== nothing &&
@@ -458,7 +520,8 @@ function _loop_expand(a, e::CEnv)
     result = g.truth ? true : g.acc === nothing ? nothing :
                                        g.acc[1] === :sum ? Expr(:call, _R(@__MODULE__, :_loop_result), g.acc[2]) : g.acc[2]
     whole = Expr(:let, Expr(:block, g.binds...),
-                 Expr(:block, pre..., g.initially..., loop, g.finally_..., result))
+                 Expr(:block, g.initially..., loop, (Expr(:(=), v, Expr(:call, _R(@__MODULE__, :_loop_final), v)) for v in g.collects)...,
+                            g.finally_..., result))
     _wrap_block(entry, whole)
 end
 

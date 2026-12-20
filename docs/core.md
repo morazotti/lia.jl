@@ -42,13 +42,21 @@ Conventions:
 (reduce + (mapcar (lambda (x) (* x x)) (iota 5)) :initial-value 10)   ;=> 40
 (sort [3 1 2] >)                          ;=> [3, 2, 1]
 (make-array [2 3] :initial-element 1.0)   ;=> 2×3 matrix
+(make-array 3 :element-type Float32 :initial-element 1)   ;=> Float32[1.0, 1.0, 1.0]
 (dot [1 2 3] [4 5 6])                    ;=> 32
 (format nil "~a = ~s~%" "x" "y")           ;=> "x = \"y\"\n"
 ```
 
 - `reduce` accepts `:initial-value` and `:from-end`; with no initial value and an
   empty sequence it calls `(f)` (with `+`, that is an error: Julia has no `+()`).
-- `make-array` without `:initial-element` gives zeros (`Float64`, or `:element-type`).
+- `make-array` honors `:element-type` with and without `:initial-element`.
+  - Without `:initial-element`: zeros of the type (`Float64` by default); for a
+    non-numeric type (a struct, `Any`, `String`) an uninitialized array, so fill it
+    with `setf aref` before reading.
+  - With `:initial-element` and `:element-type`: the element is converted to the
+    type (`Float32`, `Int32`...); a value that cannot be converted is an error.
+  - With `:initial-element` only: the element type is that of the initial element
+    (`nil` gives a `Vector{Nothing}`).
 - `format` understands `~a ~s ~d ~f ~% ~~`; destination `t` prints, `nil` returns the string.
 - `list` builds a form (for macros). For data, use `vector` or `[...]`.
 

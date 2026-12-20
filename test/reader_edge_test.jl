@@ -13,7 +13,7 @@ errpos(s) = try rse(s); nothing catch e; e isa ReaderError ? (e.line, e.col) : n
 @testset "reader (edge cases)" begin
     @testset "EOF in each context" begin
         for s in ["(", "(a", "{:a", "{:a 1", "[", "[1", "\"abc", "\"a\\", "#|", "#| a",
-                  "#| a #| b |#", "#\\", "#'", "'", "`", ",", ",@"]
+                  "#| a #| b |#", "#\\", "#'", "'", "`", "~@", "#_"]
             @test_throws ReaderError rse(s)
         end
         @test_throws ReaderError rse("")

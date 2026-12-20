@@ -5,8 +5,9 @@
 # - read_string(s)      reads the first form of a string
 # - read_all(s)         reads all forms, into a Vector{Any}
 #
-# Sugar: 'x -> (quote x); `x -> (quasiquote x); ,x -> (unquote x);
-# ,@x -> (unquote_splice x), all as Expr. Comments: ; and #| |# (nestable).
+# Sugar: 'x -> (quote x); `x -> (quasiquote x); ~x -> (unquote x);
+# ~@x -> (unquote_splice x), all as Expr. The comma is whitespace, as in Clojure.
+# Comments: ; and #| |# (nestable); #_ form discards the next form.
 # [a b c] reads as a Vector. # dispatch: #'f (read as f), #x #b #o, #\c.
 # (#(...), #nA(...) and #c(...) were removed: a clear error points to [...], (matrix ...), (complex re im).)
 # Conditional reading: #+ expr form / #- expr form (see FEATURES). #.expr (read-eval, see READ_EVAL). Out of scope: #p.
@@ -52,8 +53,8 @@ const DISCARD = Discard()
 struct Closer end    # the closing delimiter expected by the context
 const CLOSE = Closer()
 
-_iswhite(c) = isspace(c)
-_isterminating(c) = c === nothing || _iswhite(c) || c in "()[]\"';`,{}"
+_iswhite(c) = isspace(c) || c == ','
+_isterminating(c) = c === nothing || _iswhite(c) || c in "()[]\"';`{}"
 
 function _skip_ws!(r::PosReader)
     while true
@@ -133,10 +134,13 @@ function _dispatch!(r::PosReader, c::Char)
         _wrap!(r, :quote)
     elseif c == '`'
         _wrap!(r, :quasiquote)
-    elseif c == ','
+    elseif c == '~'
         _next!(r)
-        if _peek(r) == '@'
+        n = _peek(r)
+        if n == '@'
             _next!(r); _wrap_next!(r, :unquote_splice)
+        elseif n === nothing || _iswhite(n) || n in ")]}"
+            Symbol("~")   # the bare operator
         else
             _wrap_next!(r, :unquote)
         end
@@ -270,6 +274,10 @@ function _read_hash!(r::PosReader)
     elseif c == '\''
         _next!(r)
         _read_form!(r, nothing, "form after #'", line, col)
+    elseif c == '_'
+        _next!(r)
+        _read_form!(r, nothing, "form after #_", line, col)
+        DISCARD
     elseif c == '+' || c == '-'
         _next!(r)
         _read_conditional!(r, c == '+', line, col)

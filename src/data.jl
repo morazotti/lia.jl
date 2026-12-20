@@ -10,7 +10,7 @@
 #   {:k v}                             Dict{Any,Any} (keys read as forms)
 #   Plot:plot                          Expr(:., :Plot, QuoteNode(:plot))
 #   x::T                               Expr(:list, :(::), :x, :T)
-#   'x  `x  ,x  ,@x                    Expr(:quote/:quasiquote/:unquote/:unquote_splice, x)
+#   'x  `x  ~x  ~@x                    Expr(:quote/:quasiquote/:unquote/:unquote_splice, x)
 #   nil / true / false                 nothing / true / false
 #
 # Vector, Dict and Array hold forms; the compiler evaluates them element by element.
@@ -27,6 +27,9 @@ identifier characters; `-`, `->`, `->>`, `1-` and `foo-` are left as they are.
 """
 function kebab_to_snake(s::Symbol)
     str = String(s)
+    # Clojure predicates: `even?` is `even_p`
+    length(str) > 1 && endswith(str, '?') && _isidchar(str[prevind(str, lastindex(str))]) &&
+        (str = str[1:prevind(str, lastindex(str))] * "_p"; s = Symbol(str))
     occursin('-', str) || return s
     cs = collect(str)
     for i in 2:length(cs)-1
@@ -77,7 +80,7 @@ function print_str(io::IO, x::AbstractMatrix)
     print(io, ')')
 end
 print_str(io::IO, x::AbstractArray) = show(io, x)
-const QUOTE_PREFIX = Dict(:quote => "'", :quasiquote => "`", :unquote => ",", :unquote_splice => ",@")
+const QUOTE_PREFIX = Dict(:quote => "'", :quasiquote => "`", :unquote => "~", :unquote_splice => "~@")
 
 function print_str(io::IO, x::Expr)
     if x.head === :list

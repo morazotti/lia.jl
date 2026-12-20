@@ -4,7 +4,7 @@ using Lia
 @testset "include_lisp / @include_lisp" begin
     mktempdir() do tmp
         mkpath(joinpath(tmp, "lisp"))
-        write(joinpath(tmp, "lisp", "util.lisp"), "(defmacro dobra (x) `(* 2 ,x))\n(defun inc (x) (+ x 1))\n")
+        write(joinpath(tmp, "lisp", "util.lisp"), "(defmacro dobra (x) `(* 2 ~x))\n(defun inc (x) (+ x 1))\n")
         write(joinpath(tmp, "lisp", "main.lisp"), "(load \"util\")\n(defun f (x) (dobra (inc x)))\n(defvar k 7)\n")
 
         @testset "function: loads the .lisp and what it loads, into the module" begin

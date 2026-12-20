@@ -211,10 +211,12 @@ end
 
 Evaluates the forms of `text` (positions start at `line`/`column`, for text that
 comes from the middle of a file). Calls `emit(:value, str)` per form, and
-`emit(:error, (message, line, column))` on an error, which ends the evaluation.
+`emit(:error, (message, line, column))` on an error, which ends the evaluation. `on_env(env)`
+is called when a form (`ns`, `in-ns`) moves the evaluation to another namespace.
 Returns `:ok`, `:error` or `:interrupted`.
 """
-function eval_text(emit, text::AbstractString, env::CEnv; line::Int=1, column::Int=1, file::AbstractString="")
+function eval_text(emit, text::AbstractString, env::CEnv; line::Int=1, column::Int=1, file::AbstractString="",
+                   on_env=nothing)
     r = PosReader(IOBuffer(text), line, column)
     with_interactive_read_eval() do
         while true
@@ -228,6 +230,8 @@ function eval_text(emit, text::AbstractString, env::CEnv; line::Int=1, column::I
                 _push_result!(env, v)
                 isempty(file) || record_definition!(env, f, file, fline, fcol)
                 emit(:value, Base.invokelatest(print_str, v))
+                new = next_env(f, env)   # an `ns` form: the session moves to that namespace
+                new === env || (env = new; on_env === nothing || on_env(env))
             catch e
                 e isa InterruptException && return :interrupted
                 _record_error!(env, e)
@@ -278,7 +282,7 @@ function _handle_eval(srv, sess::Session, msg, send)
     end
     line, col = _int(msg, "line", 1), _int(msg, "column", 1)
     file = _str(msg, "file")
-    _run_job(sess, msg, send, reply -> eval_text(code, sess.env; line=line, column=col, file=file) do kind, x
+    _run_job(sess, msg, send, reply -> eval_text(code, sess.env; line=line, column=col, file=file, on_env=e -> sess.env = e) do kind, x
         kind === :value ? reply(Dict("value" => x)) :
         reply(Dict("ex" => x[1], "line" => x[2], "column" => x[3], "file" => file))
     end)
@@ -295,7 +299,7 @@ function _handle_load_file(srv, sess::Session, msg, send)
     _run_job(sess, msg, send, reply -> begin
         push!(LOADING, real)
         try
-            eval_text(read(real, String), sess.env; file=real) do kind, x
+            eval_text(read(real, String), sess.env; file=real, on_env=e -> sess.env = e) do kind, x
                 kind === :error && reply(Dict("ex" => x[1], "line" => x[2], "column" => x[3], "file" => real))
             end
         finally
@@ -318,6 +322,16 @@ function _name_kind(env::CEnv, name::Symbol)
     s in env.globals ? "variable" : ""
 end
 
+"The Lia spelling of a Julia name: an `_` between name characters is written `-`."
+function _snake_to_kebab(s::AbstractString; prefix::Bool=false)
+    cs = collect(s)
+    for i in 2:length(cs)
+        i == length(cs) && !prefix && break
+        cs[i] == '_' && _isidchar(cs[i-1]) && cs[i-1] != '_' && (i == length(cs) || (_isidchar(cs[i+1]) && cs[i+1] != '_')) && (cs[i] = '-')
+    end
+    String(cs)
+end
+
 "Candidates for `prefix`: [(candidate, type)], without duplicates. LaTeX/emoji if it has a `\\` token."
 function complete_names(env::CEnv, prefix::AbstractString; limit::Int=1000)
     out = Pair{String,String}[]
@@ -332,7 +346,8 @@ function complete_names(env::CEnv, prefix::AbstractString; limit::Int=1000)
         return [(String(k), "latex", v) for (k, v) in first(out, limit)]
     end
     seen = Dict{String,String}()
-    add(n, t) = (s = String(n); startswith(s, prefix) && !haskey(seen, s) && (seen[s] = t))
+    kprefix = _snake_to_kebab(prefix; prefix=true)
+    add(n, t) = (s = _snake_to_kebab(String(n)); startswith(s, kprefix) && !haskey(seen, s) && (seen[s] = t))
     for n in keys(SPECIAL); add(n, "special-form"); end
     for n in keys(env.macros); add(n, "macro"); end
     for ((m, n), infos) in DEFINITIONS

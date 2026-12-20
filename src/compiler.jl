@@ -154,6 +154,9 @@ Compiles a read form into a Julia Expr. `defmacro` and the macros
 used during compilation run in `env.mod`.
 """
 function compile_form(x::Symbol, env::CEnv)
+    if (q = _qualified(x, env)) !== nothing
+        return _R(q[1].mod, kebab_to_snake(q[2]))   # u/f: the namespace's own binding
+    end
     r = _sym(x)
     r isa Symbol && _is_special(r, env) ? Expr(:ref, _special_ref(r)) : r
 end
@@ -193,7 +196,9 @@ end
 function _compile_list(x::Expr, env::CEnv)
     isempty(x.args) && return nothing
     f, args = x.args[1], x.args[2:end]
-    if f isa Symbol
+    if f isa Symbol && (q = _qualified(f, env)) !== nothing
+        haskey(q[1].macros, q[2]) && return compile_form(_expand(q[2], args, q[1]), env)
+    elseif f isa Symbol
         kebab_to_snake(f) in env.locals || begin
             haskey(env.macros, f) && return compile_form(_expand(f, args, env), env)
             sf = get(SPECIAL, f, nothing)
@@ -201,7 +206,7 @@ function _compile_list(x::Expr, env::CEnv)
             startswith(String(f), "@") && return _macrocall(f, args, env)
         end
     elseif f isa QuoteNode
-        return _keyword_get(f, args, env)
+        throw(CompileError("a keyword is not a function: write (get m :$(f.value))"))
     elseif f === :(::)
         length(args) == 2 && return Expr(:(::), compile_form(args[1], env), julia_type(args[2]))
         return Expr(:(::), (compile_form(a, env) for a in args)...)
@@ -263,12 +268,6 @@ end
 _macrocall(f, args, env) =
     Expr(:macrocall, f, LineNumberNode(0, :lia), (compile_form(a, env) for a in args)...)
 
-function _keyword_get(k::QuoteNode, args, env)
-    1 <= length(args) <= 2 || throw(CompileError("(:$(k.value) map [default]): 1 or 2 arguments"))
-    d = length(args) == 2 ? compile_form(args[2], env) : nothing
-    Expr(:call, _R(Base, :get), compile_form(args[1], env), k, d)
-end
-
 # ---- body, parameters ------------------------------------------------------
 
 _body(forms, env) = isempty(forms) ? nothing : Expr(:block, (compile_form(f, env) for f in forms)...)
@@ -289,6 +288,8 @@ end
 # (a b &optional (c 1) &rest r &key (k 2)) -> (list of Julia params, names)
 function _lambda_list(ll, env, decls=Dict{Symbol,Any}())
     _islist(ll) || throw(CompileError("parameter list expected, got $(print_str(ll))"))
+    # Clojure's `&` is &rest
+    any(p -> p === :(&), ll.args) && (ll = Expr(:list, (p === :(&) ? Symbol("&rest") : p for p in ll.args)...))
     params, kws, names = Any[], Any[], Symbol[]
     mode = :req
     for p in ll.args
@@ -345,7 +346,8 @@ const SPECIAL = Dict{Symbol,Function}()
 # of non-lists is flat, `[x 1 y 2]` = `((x 1) (y 2))`.
 const BRACKET_POS = Dict("lambda" => 1, "defun" => 2, "defmacro" => 2, "defgeneric" => 2,
                          "defmethod" => 2, "dotimes" => 1, "dolist" => 1,
-                         "multiple-value-bind" => 1, "let" => 1, "let*" => 1,
+                         "dotimes-1" => 1, "doindex" => 1,
+                         "multiple-value-bind" => 1, "let*" => 1,
                          "do" => 1, "do*" => 1)
 
 function _bracket_list(x::AbstractVector, flat::Bool, who)
@@ -354,6 +356,12 @@ function _bracket_list(x::AbstractVector, flat::Bool, who)
         return Expr(:list, (Expr(:list, x[i], x[i+1]) for i in 1:2:length(x))...)
     end
     Expr(:list, x...)
+end
+
+function _norm_brackets_let(a)
+    a = copy(a)
+    a[1] = _bracket_list(a[1], true, "let")
+    a
 end
 
 function _norm_brackets(name, a)
@@ -453,31 +461,105 @@ end
 @special "and" a e _and(a, e)
 @special "or" a e _or(a, e)
 
+# Clojure's cond: flat test/expression pairs; `:else` (or `true`/`t`) is the default.
 function _cond(clauses, env)
     isempty(clauses) && return nothing
-    cl = clauses[1]
-    _islist(cl) && !isempty(cl.args) || throw(CompileError("invalid cond clause: $(print_str(cl))"))
-    test, body = cl.args[1], cl.args[2:end]
-    (test === :t || test === true) && return _body_or_nil(body, env)
+    length(clauses) == 1 && throw(CompileError("cond requires an even number of forms"))
+    test, res = clauses[1], clauses[2]
+    (test isa QuoteNode && test.value === :else || test === :t || test === true) &&
+        return compile_form(res, env)
     c = compile_form(test, env)
-    rest = _cond(clauses[2:end], env)
-    if isempty(body)  # (cond (x) ...) returns the value of the test
-        t = _gensym("cond_val")
-        return Expr(:let, Expr(:block, Expr(:(=), t, c)),
-                    Expr(:block, Expr(:if, _test(t), t, rest)))
-    end
-    Expr(:if, _test(c), _body_or_nil(body, env), rest)
+    Expr(:if, _test(c), compile_form(res, env), _cond(clauses[3:end], env))
 end
 @special "cond" a e _cond(a, e)
 
 # name with its type declaration, if any: x or x::T
 _typed(n, decls) = haskey(decls, n) ? Expr(:(::), n, decls[n]) : n
 
-# let bindings: x | (x) | (x init)
+# ---- destructuring patterns (destructuring-bind, let/let*/dolist) ----
+# A pattern is a list or vector: (a (b c) &optional (d 1) &rest r). nil and _ skip an element.
+# Lenient (let, dolist): a missing element is nil and extras are dropped, as in the loop.
+# Strict (destructuring-bind): a missing required element or an extra one without &rest is an error.
+
+_ds_pattern(x) = _islist(x) || x isa AbstractVector
+_ds_items(x) = _islist(x) ? x.args : x
+_ds_skip(x) = x === nothing || x === :_
+
+_ds_seq(x) = x isa Union{AbstractVector,Tuple} ? x : x === nothing ? () : collect(x)
+_ds_nth(t, i::Int) = i <= length(t) ? t[i] : nothing
+_ds_rest(t, i::Int) = Any[t[j] for j in i:length(t)]
+function _ds_check(t, nreq::Int, nmax, pat)
+    n = length(t)
+    (n < nreq || (nmax !== nothing && n > nmax)) &&
+        throw(ArgumentError("destructuring-bind: $(pat) does not match a sequence of $n element$(n == 1 ? "" : "s")" *
+                            " (expected " * (nmax === nothing ? "at least $nreq" : nmax == nreq ? "$nreq" : "$nreq to $nmax") * ")"))
+    nothing
+end
+
+# assignments binding the variables of `pat` to the parts of the Julia expression `src`, and the
+# environment that sees them
+function _destructure(pat, src, env::CEnv, decls, strict::Bool)
+    assigns = Any[]
+    function walk(pat, src, env)
+        items = collect(Any, _ds_items(pat))
+        items = Any[x === :(&) ? Symbol("&rest") : x for x in items]
+        t = _gensym("ds")
+        push!(assigns, Expr(:(=), t, Expr(:call, _R(@__MODULE__, :_ds_seq), src)))
+        opt = findfirst(==(Symbol("&optional")), items)
+        rst = findfirst(==(Symbol("&rest")), items)
+        rst !== nothing && rst != length(items) - 1 &&
+            throw(CompileError("destructuring: &rest must be followed by exactly one pattern, the last: $(print_str(pat))"))
+        opt !== nothing && rst !== nothing && opt > rst &&
+            throw(CompileError("destructuring: &optional after &rest: $(print_str(pat))"))
+        nreq = min(something(opt, length(items) + 1), something(rst, length(items) + 1)) - 1
+        nopt = opt === nothing ? 0 : something(rst, length(items) + 1) - opt - 1
+        strict && push!(assigns, Expr(:(=), _gensym("chk"), Expr(:call, _R(@__MODULE__, :_ds_check), t, nreq,
+                                      rst === nothing ? nreq + nopt : nothing, string(print_str(pat)))))
+        function bind(x, val, env, default=nothing)
+            _ds_skip(x) && return env
+            if x isa Symbol
+                startswith(String(x), "&") && throw(CompileError("destructuring: unexpected $x in $(print_str(pat))"))
+                n = kebab_to_snake(x)
+                _is_special(n, env) &&
+                    throw(CompileError("destructuring: cannot bind the special variable $x"))
+                push!(assigns, Expr(:(=), _typed(n, decls), val))
+                return _bind(env, [n])
+            elseif _ds_pattern(x)
+                u = _gensym("ds")
+                push!(assigns, Expr(:(=), u, val))
+                return walk(x, u, env)
+            end
+            throw(CompileError("destructuring: invalid pattern element $(print_str(x)) in $(print_str(pat))"))
+        end
+        for (i, x) in enumerate(items)
+            if i <= nreq
+                env = bind(x, strict ? Expr(:ref, t, i) : Expr(:call, _R(@__MODULE__, :_ds_nth), t, i), env)
+            elseif opt !== nothing && i > opt && (rst === nothing || i < rst)
+                if _islist(x) && length(x.args) in (1, 2) && x.args[1] isa Symbol
+                    dflt = length(x.args) == 2 ? compile_form(x.args[2], env) : nothing
+                    v = _gensym("opt")
+                    push!(assigns, Expr(:(=), v, Expr(:if, Expr(:call, :<=, i - 1, Expr(:call, :length, t)),
+                                                        Expr(:ref, t, i - 1), dflt)))
+                    env = bind(x.args[1], v, env)
+                else
+                    env = bind(x, Expr(:call, _R(@__MODULE__, :_ds_nth), t, i - 1), env)
+                end
+            elseif rst !== nothing && i == rst + 1
+                env = bind(x, Expr(:call, _R(@__MODULE__, :_ds_rest), t, rst - (opt === nothing ? 0 : 1)), env)
+            end
+        end
+        env
+    end
+    env = walk(pat, src, env)
+    (assigns, env)
+end
+
+# let bindings: x | (x) | (x init) | (pattern init)
 function _let_bindings(bs, who)
     _islist(bs) || throw(CompileError("($who ...): binding list expected"))
     map(bs.args) do b
         b isa Symbol && return (b, nothing)
+        _islist(b) && length(b.args) == 2 && _ds_pattern(b.args[1]) && return (b.args[1], b.args[2])
         _islist(b) && length(b.args) in (1, 2) && b.args[1] isa Symbol ||
             throw(CompileError("($who ...): invalid binding $(print_str(b))"))
         (b.args[1], length(b.args) == 2 ? b.args[2] : nothing)
@@ -488,6 +570,12 @@ end
 function _let_star_dynamic(bs, decls, body, env)
     isempty(bs) && return _body_or_nil(body, env)
     (n, init) = bs[1]
+    if !(n isa Symbol)
+        t = _gensym("ds")
+        assigns, benv = _destructure(n, t, env, decls, false)
+        return Expr(:let, Expr(:block, Expr(:(=), t, compile_form(init, env)), assigns...),
+                    Expr(:block, _let_star_dynamic(bs[2:end], decls, body, benv)))
+    end
     s = kebab_to_snake(n)
     v = compile_form(init, env)
     if _is_special(s, env)
@@ -501,12 +589,19 @@ end
     _arity("let*", a, 1, typemax(Int))
     bs = _let_bindings(a[1], "let*")
     decls, body = parse_declarations(a[2:end])
-    if any(b -> _is_special(kebab_to_snake(b[1]), e), bs)
+    if any(b -> b[1] isa Symbol && _is_special(kebab_to_snake(b[1]), e), bs)
         _let_star_dynamic(bs, decls, body, e)
     else
         env = e
         assigns = Any[]
         for (n, init) in bs
+            if !(n isa Symbol)
+                t = _gensym("ds")
+                push!(assigns, Expr(:(=), t, compile_form(init, env)))
+                as, env = _destructure(n, t, env, decls, false)
+                append!(assigns, as)
+                continue
+            end
             push!(assigns, Expr(:(=), _typed(kebab_to_snake(n), decls), compile_form(init, env)))
             env = _bind(env, [kebab_to_snake(n)])
         end
@@ -514,13 +609,40 @@ end
     end
 end
 
-# let is parallel (as in CL): if an init mentions a name bound earlier in the same
-# let, the values go through temporaries. Special variables are rebound dynamically
+# Clojure's let, `(let [a 1 b a] ...)`, is sequential, so a flat vector is a let*. A list of
+# bindings, or a vector of lists, is the CL let, which is parallel: if an init mentions a name
+# bound earlier in the same let, the values go through temporaries. Special variables are rebound dynamically
 # (after every init has been evaluated); the other names stay lexical.
 @special "let" a e begin
     _arity("let", a, 1, typemax(Int))
+    if a[1] isa AbstractVector
+        flat = !all(_islist, a[1])
+        a = _norm_brackets_let(a)
+        flat && return SPECIAL[Symbol("let*")](a, e)
+    end
     bs = _let_bindings(a[1], "let")
     decls, body = parse_declarations(a[2:end])
+    if any(b -> !(b[1] isa Symbol), bs)
+        # patterns: every init first, in parallel, into temporaries; then the names, in order
+        tmps = [_gensym("let") for _ in bs]
+        outer = Any[Expr(:(=), t, compile_form(i, e)) for (t, (_, i)) in zip(tmps, bs)]
+        assigns = Any[]
+        env = e
+        for (t, (n, _)) in zip(tmps, bs)
+            if n isa Symbol
+                s = kebab_to_snake(n)
+                _is_special(s, e) &&
+                    throw(CompileError("let: special variable $n cannot be bound together with a destructuring pattern; use let*"))
+                push!(assigns, Expr(:(=), _typed(s, decls), t))
+                env = _bind(env, [s])
+            else
+                as, env = _destructure(n, t, env, decls, false)
+                append!(assigns, as)
+            end
+        end
+        return Expr(:let, Expr(:block, outer...),
+                    Expr(:block, Expr(:let, Expr(:block, assigns...), _body_or_nil(body, env))))
+    end
     names = [kebab_to_snake(n) for (n, _) in bs]
     inits = [compile_form(i, e) for (_, i) in bs]
     dyn = [_is_special(n, e) for n in names]
@@ -905,7 +1027,9 @@ end
 # pragmatic setf: variable, aref, gethash, field (Mod:field) or getindex-like.
 function _setf1(place, val, e)
     v = compile_form(val, e)
-    if place isa Symbol
+    if place isa Symbol && (q = _qualified(place, e)) !== nothing
+        return Expr(:call, _R(Core, :setglobal!), q[1].mod, QuoteNode(kebab_to_snake(q[2])), v)
+    elseif place isa Symbol
         s = kebab_to_snake(place)
         _is_special(s, e) && return Expr(:(=), Expr(:ref, _special_ref(s)), v)
         asg = Expr(:(=), s, v)
@@ -925,6 +1049,9 @@ function _setf1(place, val, e)
             field, mut = STRUCT_ACCESSORS[kebab_to_snake(h)]
             mut || throw(CompileError("setf: $(h) is of an immutable struct (use (:mutable t) in defstruct)"))
             return Expr(:(=), Expr(:., compile_form(args[1], e), QuoteNode(field)), v)
+        elseif h === :get
+            _arity("get", args, 2, 2)
+            return Expr(:(=), Expr(:ref, compile_form(args[1], e), compile_form(args[2], e)), v)
         elseif h === :gethash
             _arity("gethash", args, 2, 3)
             return Expr(:(=), Expr(:ref, compile_form(args[2], e), compile_form(args[1], e)), v)
@@ -950,6 +1077,13 @@ end
 @special "incf" a e _incf("incf", :+, a, e)
 @special "decf" a e _incf("decf", :-, a, e)
 @special "setq" a e _setf(a, e)
+
+# (push x place): prepends `x` to the sequence in `place` (sequences are vectors, so this
+# builds a new one, like cons; nil is the empty sequence). `place` subforms are evaluated twice.
+@special "push" a e begin
+    _arity("push", a, 2)
+    _setf1(a[2], Expr(:list, :append, Expr(:list, :vector, a[1]), a[2]), e)
+end
 
 # (julia-type spec): the Julia type of a CL specifier, as a value.
 # (julia-type (vector double-float)) => Vector{Float64}
@@ -1150,16 +1284,53 @@ end
              _loop_body(_body_or_nil(a[2:end], _bind(be, [v]))))
     end
 end
+# (doindex [i coll] body... ) and (dotimes-1 [i n] body...): index loops with Julia's 1-based
+# indices. An optional third element of the spec is a result form, evaluated after the loop.
+function _index_loop(who, a, e, range)
+    _arity(who, a, 1, typemax(Int))
+    spec = a[1]
+    _islist(spec) && length(spec.args) in (2, 3) && spec.args[1] isa Symbol ||
+        throw(CompileError("$who: (var $(who == "doindex" ? "coll" : "n")) expected"))
+    v = kebab_to_snake(spec.args[1])
+    src = compile_form(spec.args[2], e)
+    # the result form sits inside the nil block, after the for, so `return` skips it
+    _nil_block(e) do be
+        loop = Expr(:for, Expr(:(=), v, range(src)), _loop_body(_body_or_nil(a[2:end], _bind(be, [v]))))
+        length(spec.args) == 3 ? Expr(:block, loop, compile_form(spec.args[3], be)) : loop
+    end
+end
+@special "doindex" a e _index_loop("doindex", a, e, c -> Expr(:call, :eachindex, c))
+@special "dotimes-1" a e _index_loop("dotimes-1", a, e, n -> Expr(:call, :(:), 1, n))
 @special "dolist" a e begin
     _arity("dolist", a, 1, typemax(Int))
     spec = a[1]
-    _islist(spec) && length(spec.args) in (2, 3) && spec.args[1] isa Symbol ||
+    _islist(spec) && length(spec.args) in (2, 3) && (spec.args[1] isa Symbol || _ds_pattern(spec.args[1])) ||
         throw(CompileError("dolist: (var seq) expected"))
-    v = kebab_to_snake(spec.args[1])
     seq = compile_form(spec.args[2], e)
+    if !(spec.args[1] isa Symbol)
+        decls, body = parse_declarations(a[2:end])
+        v = _gensym("item")
+        return _nil_block(e) do be
+            assigns, benv = _destructure(spec.args[1], v, be, decls, false)
+            Expr(:for, Expr(:(=), v, Expr(:call, _R(@__MODULE__, :_seq), seq)),
+                 _loop_body(Expr(:let, Expr(:block, assigns...), _body_or_nil(body, benv))))
+        end
+    end
+    v = kebab_to_snake(spec.args[1])
     _nil_block(e) do be
         Expr(:for, Expr(:(=), v, Expr(:call, _R(@__MODULE__, :_seq), seq)), _loop_body(_body_or_nil(a[2:end], _bind(be, [v]))))
     end
+end
+
+# (destructuring-bind (a (b c) &optional d &rest r) seq body...): CL-style, nested; a vector, tuple
+# or list. Strict: a missing required element or an extra one (without &rest) is an error.
+@special "destructuring-bind" a e begin
+    _arity("destructuring-bind", a, 2, typemax(Int))
+    _ds_pattern(a[1]) || throw(CompileError("destructuring-bind: pattern (list or vector) expected"))
+    decls, body = parse_declarations(a[3:end])
+    t = _gensym("ds")
+    assigns, benv = _destructure(a[1], t, e, decls, true)
+    Expr(:let, Expr(:block, Expr(:(=), t, compile_form(a[2], e)), assigns...), _body_or_nil(body, benv))
 end
 
 # ---- multiple values: a Tuple, with one value as itself and none as nil ----
@@ -1234,7 +1405,7 @@ end
 
 # ---- case / ecase / prog1 / prog2 / while / do ----------------------------
 
-_ecase_fail(v, keys) = throw(CompileError("ecase: no clause matches $(print_str(v)); expected one of $(keys)"))
+_ecase_fail(v, keys) = throw(CompileError("case: no clause matches $(print_str(v)); expected one of $(keys)"))
 
 # eql on a literal key: symbols, characters and booleans by identity, bits numbers by === (so 1 and 1.0 differ, as in eql)
 function _key_test(t, k)
@@ -1242,33 +1413,26 @@ function _key_test(t, k)
         Expr(:call, :(===), t, k isa Symbol ? QuoteNode(k) : k)
 end
 
+# Clojure's case: (case x k1 r1 (k2 k3) r2 default); a list groups keys, the last odd
+# form is the default, and without one a miss is an error.
 function _case(name, a, e)
     _arity(name, a, 1, typemax(Int))
     t = _gensym("case_key")
     keys = String[]
     function build(clauses)
-        isempty(clauses) && return name == "ecase" ?
-            Expr(:call, _R(@__MODULE__, :_ecase_fail), t, join(keys, " ")) : nothing
-        cl = clauses[1]
-        _islist(cl) && !isempty(cl.args) || throw(CompileError("($name ...): invalid clause $(print_str(cl))"))
-        k, body = cl.args[1], cl.args[2:end]
-        if k === :otherwise || k === :t || k === true
-            name == "case" || throw(CompileError("ecase: otherwise/t clause is not allowed"))
-            length(clauses) == 1 || throw(CompileError("($name ...): $(print_str(k)) clause must be last"))
-            return _body_or_nil(body, e)
-        end
-        ks = _islist(k) ? k.args : (k === nothing ? Any[] : Any[k])
+        isempty(clauses) && return Expr(:call, _R(@__MODULE__, :_ecase_fail), t, join(keys, " "))
+        length(clauses) == 1 && return compile_form(clauses[1], e)
+        k, res = clauses[1], clauses[2]
+        ks = _islist(k) ? k.args : Any[k]
         append!(keys, print_str(x) for x in ks)
-        rest = build(clauses[2:end])
+        rest = build(clauses[3:end])
         isempty(ks) && return rest
-        tests = [_key_test(t, x) for x in ks]
-        c = foldl((x, y) -> Expr(:||, x, y), tests)
-        Expr(:if, c, _body_or_nil(body, e), rest)
+        c = foldl((x, y) -> Expr(:||, x, y), [_key_test(t, x) for x in ks])
+        Expr(:if, c, compile_form(res, e), rest)
     end
     Expr(:let, Expr(:block, Expr(:(=), t, compile_form(a[1], e))), Expr(:block, build(a[2:end])))
 end
 @special "case" a e _case("case", a, e)
-@special "ecase" a e _case("ecase", a, e)
 
 @special "prog1" a e begin
     _arity("prog1", a, 1, typemax(Int))
@@ -1332,7 +1496,11 @@ function _do(name, a, e)
                 _loop_body(Expr(:block, _body_or_nil(a[3:end], env), steps...)))
     Expr(:let, Expr(:block, assigns...), Expr(:block, loop, _body_or_nil(results, env)))
 end
-@special "do" a e _do("do", a, e)
+# Clojure's `do` is progn. The CL iteration `(do ((var init step)...) (test result...) body...)`
+# is told apart by its shape: a binding list of lists (or a vector) and an end-test list.
+_cl_do(a) = length(a) >= 2 && _islist(a[2]) && !isempty(a[2].args) &&
+            _islist(a[1]) && all(_islist, a[1].args)
+@special "do" a e _cl_do(a) ? _do("do", a, e) : Expr(:block, nothing, (compile_form(x, e) for x in a)...)
 @special "do*" a e _do("do*", a, e)
 
 @special "apply" a e begin
@@ -1444,6 +1612,7 @@ function eval_string(src::AbstractString, env::CEnv=new_env())
     r = nothing
     for f in read_all(src)
         r = eval_form(f, env)
+        env = next_env(f, env)
     end
     r
 end

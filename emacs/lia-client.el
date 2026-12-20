@@ -88,15 +88,22 @@
         (message "lia: %s" e)))))
 
 (defun lia-client--sentinel (conn _proc event)
-  "Tells the pending requests of CONN that the connection is gone."
-  (unless (process-live-p (lia-client-conn-process conn))
-    (let ((callbacks (lia-client-conn-callbacks conn))
-          (gone `((err . ,(format "lia: connection closed (%s)" (string-trim event)))
-                  (status "done" "error" "closed"))))
-      (maphash (lambda (id cb)
-                 (ignore-errors (funcall cb (cons (cons 'id id) gone))))
-               callbacks)
-      (clrhash callbacks))))
+  "Tells the pending requests of CONN that the connection is gone.
+Nothing here may signal: an error in a sentinel is reported by Emacs as
+\"error in process sentinel\" and would leave the other callbacks unwarned."
+  (let ((proc (lia-client-conn-process conn)))
+    (unless (and proc (process-live-p proc))
+      (let* ((callbacks (lia-client-conn-callbacks conn))
+             (gone `((err . ,(format "lia: connection closed (%s)" (string-trim (or event ""))))
+                     (status "done" "error" "closed")))
+             (pending nil))
+        ;; snapshot and clear first: a callback may send (and register) requests
+        (maphash (lambda (id cb) (push (cons id cb) pending)) callbacks)
+        (clrhash callbacks)
+        (dolist (p (nreverse pending))
+          (condition-case err
+              (funcall (cdr p) (cons (cons 'id (car p)) gone))
+            (t (message "lia: error in the callback of %s: %S" (car p) err))))))))
 
 (defun lia-client-connect (host port)
   "Connects to a Lia server on HOST:PORT; returns the connection.
@@ -153,14 +160,16 @@ CALLBACK, if given, is called with each response (an alist)."
 all its responses; returns them, in order."
   (let ((responses nil) (done nil)
         (deadline (+ (float-time) (or timeout 10))))
-    (lia-client-send conn request
-                     (lambda (r) (push r responses)
-                       (when (lia-client-done-p r) (setq done t))))
-    (while (and (not done) (< (float-time) deadline)
-                (lia-client-live-p conn))
-      (accept-process-output (lia-client-conn-process conn) 0.05))
-    (unless done
-      (error "Lia: no answer to %s" (alist-get 'op request)))
+    (let ((id (lia-client-send conn request
+                               (lambda (r) (push r responses)
+                                 (when (lia-client-done-p r) (setq done t))))))
+      (while (and (not done) (< (float-time) deadline)
+                  (lia-client-live-p conn))
+        (accept-process-output (lia-client-conn-process conn) 0.05))
+      (unless done
+        ;; give up for good: no callback left behind for a late answer
+        (remhash id (lia-client-conn-callbacks conn))
+        (error "Lia: no answer to %s" (alist-get 'op request))))
     (nreverse responses)))
 
 (cl-defun lia-client-eval (conn code callback &key session file line column)

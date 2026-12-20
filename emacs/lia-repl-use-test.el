@@ -426,11 +426,9 @@ end")
              do (let ((e (lia-use--emacs-tab case)))
                   (should (equal (list case e) (list case j)))))))
 
-;; BUG: for a prefix with a single completion the terminal REPL completes the
-;; name (\varepsilo -> \varepsilon, a second Tab gives ε); the Emacs REPL goes
-;; straight to ε.  Reported in the issue; remove :expected-result when fixed.
+;; For a prefix with a single completion the terminal REPL completes the
+;; name (\varepsilo -> \varepsilon, a second Tab gives ε); so does the Emacs REPL.
 (ert-deftest lia-use/tab-prefix-with-one-completion-like-the-terminal-repl ()
-  :expected-result :failed
   (skip-unless (executable-find "julia"))
   (skip-unless (lia-latex-table))
   (should (equal (lia-use--emacs-tab "\\varepsilo")

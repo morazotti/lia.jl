@@ -32,7 +32,7 @@ single file, a macro defined in one form can already be used in the next.
 using Lia
 
 env = new_env()
-load_string("(defmacro twice (x) `(progn ,x ,x)) (twice (println 1))", env)
+load_string("(defmacro twice (x) `(progn ~x ~x)) (twice (println 1))", env)
 load_file("programa.lisp", env)    # true if it ran to the end
 find_source("lib/util")            # "lib/util.lisp" or nothing
 ```
@@ -108,7 +108,7 @@ already defined are visible (a macro call shows up expanded).
 ```
 λia> (compile-form '(+ 1 2))
 :(1 + 2)
-λia> (defmacro dobra (x) `(* 2 ,x))
+λia> (defmacro dobra (x) `(* 2 ~x))
 dobra
 λia> (compile-form '(dobra 4))
 :(2 * 4)
@@ -130,6 +130,9 @@ symbols, so you can write `(let ((α 2)) (* α 3))`.
 The pure function is `Lia.latex_completions(text_before_cursor)`, which returns
 `(candidates, token)`; the REPL uses it through a `LineEdit` `CompletionProvider`.
 Tab only completes `\names`; it does not complete Lisp symbols.
+
+In Emacs the same substitution is done by `lia-mode` (see [emacs.md](emacs.md)),
+which also completes Lisp symbols and Julia functions.
 
 ### Previous results
 
