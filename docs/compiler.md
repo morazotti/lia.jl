@@ -475,7 +475,8 @@ Clojure's `&`) work as in a parameter list. `nil` and `_` skip an element.
 `destructuring-bind` is strict: a missing required element, or an extra one when the
 pattern has no `&rest`, raises an `ArgumentError` that names the pattern. An `&optional`
 element is `nil` when missing, or its default `(var default)`; the default can use the
-earlier variables. `&rest` is a `Vector` of what is left (empty when nothing is).
+earlier variables. `&rest` is a `Vector` of what is left (empty when nothing is); it can itself be
+a pattern, `(a &rest (b c))`.
 
 The binding forms take the same patterns, in the place of a name. There the match is
 lenient, as in `loop`: a missing element is `nil` and the extra ones are dropped.
@@ -490,7 +491,7 @@ lenient, as in `loop`: a missing element is `nil` and the extra ones are dropped
 
 `let` evaluates every init before binding anything, patterns included. In the flat
 `[name value ...]` form a `(a b)` list is a name with an init, so write a pattern there as a
-vector, `[a b]`. A pattern cannot bind a special variable.
+vector, `[a b]`. A pattern cannot bind a special variable. For `loop`'s own patterns see [loop.md](loop.md).
 
 ## Files
 
