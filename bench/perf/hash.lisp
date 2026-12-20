@@ -1,0 +1,27 @@
+;; Case: hash-table. Insert N integer keys (k -> 2k), then sum the lookups of 1..N.
+;;   L-opt: Dict{Int,Int}, declared types, Int accumulator
+;;   L-id:  (make-hash-table), no declarations
+(setq DictII (julia-type (Dict Int Int)))
+
+(defun build-hash-opt (n::Int)
+  (let ((h (DictII)))
+    (dotimes (i n)
+      (setf (gethash (+ i 1) h) (* 2 (+ i 1))))
+    h))
+(defun soma-hash-opt (h)
+  (declare (type (Dict Int Int) h))
+  (let ((a 0))
+    (declare (type fixnum a))
+    (dotimes (i (hash-table-count h))
+      (setq a (+ a (gethash (+ i 1) h 0))))
+    a))
+(defun build-hash-id (n)
+  (let ((h (make-hash-table)))
+    (dotimes (i n)
+      (setf (gethash (+ i 1) h) (* 2 (+ i 1))))
+    h))
+(defun soma-hash-id (h)
+  (let ((a 0))
+    (dotimes (i (hash-table-count h))
+      (setq a (+ a (gethash (+ i 1) h 0))))
+    a))
