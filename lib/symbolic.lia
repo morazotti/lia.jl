@@ -1,0 +1,35 @@
+;; Symbolic simplifier: Lia s-expression -> Symbolics.jl -> simplify -> Lia.
+;; Needs Symbolics in the user's environment (see docs/packages.md).
+;;   (simplify '(+ x x))        => [* 2 x]
+;;   (simplify '(- (^ x 2) (^ x 2)))  => 0
+;; Quoted lists are vectors, so an expression is a vector whose first element
+;; is the operator; a symbol becomes a Symbolics variable.
+(ns symbolic)
+(using Symbolics)
+
+(defn num? [x] (isa x Number))
+
+(defn ->sym [e vars]
+  (cond (num? e) e
+        (isa e Symbol) (do (when (not (haskey vars e))
+                             (setf (get vars e) (Symbolics:variable e)))
+                           (get vars e))
+        :else (apply (eval (first e))
+                     (mapv (fn [x] (->sym x vars)) (rest e)))))
+
+(defn op-name [f]
+  (if (isa f Function) (nameof f) f))
+
+;; toexpr writes x^3 as literal_pow(^, x, Val(3)); turn it back into (^ x 3).
+(defn <-julia [x]
+  (cond (not (and (isa x Expr) (== x.head :call))) x
+        (== (op-name (first x.args)) :literal_pow)
+        (let [v (aref x.args 4)]
+          [:^ (<-julia (aref x.args 3)) (aref v.args 2)])
+        :else (mapv <-julia (map op-name x.args))))
+
+(defn <-sym [x] (<-julia (Symbolics:toexpr x)))
+
+(defn simplify [expr]
+  (let [vars (Dict)]
+    (<-sym (Symbolics:simplify (->sym expr vars)))))
