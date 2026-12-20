@@ -19,6 +19,7 @@
        (setq ~vt (julia-type (vector ~nome)))
        (defun ~bo (n::Int)
          (let ((v (~vt Base:undef n)))
+           (declare (type (vector ~nome) v))
            (dotimes (i n)
              (setf (aref v (+ i 1)) (~mk :x (~tipo i) :y (~tipo 2))))
            v))
