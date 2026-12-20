@@ -2,8 +2,9 @@
 #   J    plain typed Julia
 #   L-id idiomatic Common Lisp style Lia (no declare, Vector{Any}, struct :type real)
 #   L-opt optimized Lia (declare, typed vector, struct :type T, T accumulator)
-# Usage: julia --project=. bench/perf_bench.jl [N=5000000] [REPS=5]
-#   (or the env vars PERF_N, PERF_REPS)
+# Usage: julia --project=. bench/perf_bench.jl [N=5000000] [REPS=5] [--gate]
+#   (or the env vars PERF_N, PERF_REPS, PERF_GATE=1; targets: PERF_TARGET_OPT, PERF_TARGET_ID)
+#   --gate exits with status 1 if any case is over its target.
 #
 # Measurement policy: minimum over REPS repetitions after a warm-up call; every result is
 # stored in a global sink (Julia deletes loops whose result is unused) and the sum result
@@ -11,10 +12,15 @@
 # repetition includes GC. Lia functions are called via invokelatest from the Lia module.
 using Lia
 
-const N    = parse(Int, get(ENV, "PERF_N",    length(ARGS) >= 1 ? ARGS[1] : "5000000"))
-const REPS = parse(Int, get(ENV, "PERF_REPS", length(ARGS) >= 2 ? ARGS[2] : "5"))
+# Positional arguments are N and REPS; `--gate` is a flag.
+const POS  = filter(a -> !startswith(a, "--"), ARGS)
+const GATE = "--gate" in ARGS || get(ENV, "PERF_GATE", "") == "1"
+const N    = parse(Int, get(ENV, "PERF_N",    length(POS) >= 1 ? POS[1] : "5000000"))
+const REPS = parse(Int, get(ENV, "PERF_REPS", length(POS) >= 2 ? POS[2] : "5"))
 const FIB  = parse(Int, get(ENV, "PERF_FIB",  "30"))    # fib argument
 const MM   = parse(Int, get(ENV, "PERF_MM",   "200"))   # matmul dimension
+const TARGET_OPT = parse(Float64, get(ENV, "PERF_TARGET_OPT", "1.2"))   # max L-opt/J
+const TARGET_ID  = parse(Float64, get(ENV, "PERF_TARGET_ID",  "3.0"))   # max L-id/J
 
 SINK = nothing
 
@@ -169,9 +175,30 @@ cell(m) = string(fmt_t(m.time), " / ", fmt_a(m.allocs))
 ratio(a, j) = string(round(a.time / j.time; digits=2), "x")
 
 println("N = $N (ponto/despacho/hash/strings/laco/soma-aref), fib $FIB, matmul $MM; min of $REPS reps; cells: time / allocations; ratio = Lia time / Julia time")
-header = ["case", "op", "J", "L-id", "L-opt", "L-id/J", "L-opt/J"]
-table = [[c, op, cell(j), cell(li), cell(lo), ratio(li, j), ratio(lo, j)] for (c, op, j, li, lo) in rows]
+println("targets: L-opt/J <= $TARGET_OPT, L-id/J <= $TARGET_ID")
+
+# A Lia version is over target when its time exceeds the target times Julia's time.
+over_opt(lo, j) = lo.time / j.time > TARGET_OPT
+over_id(li, j) = li.time / j.time > TARGET_ID
+function status(li, lo, j)
+    bad = String[]
+    over_id(li, j) && push!(bad, "L-id")
+    over_opt(lo, j) && push!(bad, "L-opt")
+    isempty(bad) ? "ok" : "over: " * join(bad, ", ")
+end
+
+header = ["case", "op", "J", "L-id", "L-opt", "L-id/J", "L-opt/J", "target"]
+table = [[c, op, cell(j), cell(li), cell(lo), ratio(li, j), ratio(lo, j), status(li, lo, j)] for (c, op, j, li, lo) in rows]
 widths = [maximum(length, getindex.(vcat([header], table), i)) for i in 1:length(header)]
 for r in vcat([header], table)
     println(join((rpad(s, w) for (s, w) in zip(r, widths)), "  "))
 end
+
+failing = [(c, op) for (c, op, j, li, lo) in rows if over_id(li, j) || over_opt(lo, j)]
+println()
+if isempty(failing)
+    println("all $(length(rows)) cases are within the targets")
+else
+    println("$(length(failing)) of $(length(rows)) cases are over the targets: ", join((string(c, " ", op) for (c, op) in failing), "; "))
+end
+GATE && !isempty(failing) && exit(1)

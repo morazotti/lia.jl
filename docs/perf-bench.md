@@ -11,7 +11,7 @@ The Lia sources are in `bench/perf/` (`ponto.lisp`, `numerico.lisp`).
 ## Running
 
 ```
-julia --project=. bench/perf_bench.jl [N] [REPS]
+julia --project=. bench/perf_bench.jl [N] [REPS] [--gate]
 ```
 
 | Setting | Default | Meaning |
@@ -20,8 +20,23 @@ julia --project=. bench/perf_bench.jl [N] [REPS]
 | `REPS` (or `PERF_REPS`) | 5 | repetitions; the minimum is reported |
 | `PERF_FIB` | 30 | argument of `fib` |
 | `PERF_MM` | 200 | matrix dimension of `matmul` |
+| `--gate` (or `PERF_GATE=1`) | off | exit with status 1 if any case is over its target |
+| `PERF_TARGET_OPT` | 1.2 | largest accepted `L-opt/J` |
+| `PERF_TARGET_ID` | 3.0 | largest accepted `L-id/J` |
 
 For a quick check: `PERF_FIB=22 PERF_MM=40 julia --project=. bench/perf_bench.jl 200000 2`.
+
+## Parity gate
+
+The last column of the table, `target`, is `ok` when `L-opt/J` is at most `PERF_TARGET_OPT` and `L-id/J` is at most `PERF_TARGET_ID`. Otherwise it names the versions that are over (`over: L-id, L-opt`). After the table the program prints how many cases are over target and which.
+
+Without `--gate` the exit status is 0 whatever the table says. With `--gate` it is 1 when any case is over target, so the same command works as a check in a script:
+
+```
+julia --project=. bench/perf_bench.jl --gate || echo "over target"
+```
+
+The ratios of a short run (small `N`, few repetitions) are noisy. Use the defaults for a gate that decides anything.
 
 ## Cases
 
