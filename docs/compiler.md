@@ -130,7 +130,7 @@ error; `:when` in `doseq` is a `CompileError`; `(empty? {})` raises
 | `(defn name [params] [doc] f...)` | defines a global function; `[x & rest]` for varargs; a docstring may come right after the name. `(defn name ([x] ...) ([x y] ...))` defines one method per arity. `(defun name (params) f...)` is the same; `defn-` is `defn` (there are no private names) |
 | `(def name [doc] [value])` | a global, re-evaluated each time (like `defparameter`) |
 | `(loop [i 0 acc 1] f...)` and `(recur a b)` | an explicit loop: `recur` jumps back with new values, in tail position of its `loop`, or of a `fn`/`defn` (then it restarts the function). Bindings are sequential; each iteration gets fresh variables, so closures capture them. No stack growth. A `loop` that starts with a `[` is this one; any other is [CL's loop](loop.md) |
-| `(doseq [x xs y ys] f...)` | nested iteration; `dolist`/`dotimes` do the same for one variable (`(dotimes [i n] ...)` counts from `0` to `n-1`) |
+| `(doseq [x xs y ys] f...)` | nested iteration; `dolist`/`dotimes` do the same for one variable (`(dotimes [i n] ...)` counts from `0` to `n-1`; for 1-based indices use `dotimes-1` or `doindex`) |
 | `(for [x xs :when (p x) y ys] expr)` | an eager comprehension: returns a `Vector` |
 | `(if-not c a [b])`, `(when-not c f...)`, `(if-let [x e] a [b])`, `(when-let [x e] f...)` | as in Clojure: `x` is bound only if `e` is truthy |
 | `(match x pattern expr ... :else expr)` | pattern matching, see [match](#match) |
@@ -141,6 +141,8 @@ error; `:when` in `doseq` is a `CompileError`; `(empty? {})` raises
 | `(defparameter name [value])` | global; always redefines |
 | `(setf place value ...)`, `(setq ...)` | assigns, accepts several pairs |
 | `(dotimes (i n) f...)` | repeats with `i` from `0` to `n-1` |
+| `(dotimes-1 [i n [result]] f...)` | like `dotimes`, but `i` runs from `1` to `n` (inclusive), Julia's indices; the optional result form is evaluated after the loop |
+| `(doindex [i coll [result]] f...)` | `i` runs over the valid indices of `coll` (`eachindex`: `1..n` in a vector, every linear index in a matrix), so `(aref coll i)` never goes out of bounds |
 | `(dolist (x seq) f...)` | iterates over `seq`; `nil` is the empty list |
 | `(while test f...)` | repeats while `test` is truthy |
 | `(do ((var init [step])...) (test result...) f...)` | iterates with parallel steps; `do*` steps in sequence |
