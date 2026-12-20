@@ -1180,10 +1180,11 @@ function _index_loop(who, a, e, range)
         throw(CompileError("$who: (var $(who == "doindex" ? "coll" : "n")) expected"))
     v = kebab_to_snake(spec.args[1])
     src = compile_form(spec.args[2], e)
-    loop = _nil_block(e) do be
-        Expr(:for, Expr(:(=), v, range(src)), _loop_body(_body_or_nil(a[2:end], _bind(be, [v]))))
+    # the result form sits inside the nil block, after the for, so `return` skips it
+    _nil_block(e) do be
+        loop = Expr(:for, Expr(:(=), v, range(src)), _loop_body(_body_or_nil(a[2:end], _bind(be, [v]))))
+        length(spec.args) == 3 ? Expr(:block, loop, compile_form(spec.args[3], be)) : loop
     end
-    length(spec.args) == 3 ? Expr(:block, loop, compile_form(spec.args[3], e)) : loop
 end
 @special "doindex" a e _index_loop("doindex", a, e, c -> Expr(:call, :eachindex, c))
 @special "dotimes-1" a e _index_loop("dotimes-1", a, e, n -> Expr(:call, :(:), 1, n))
