@@ -49,28 +49,40 @@ First full round (`N = 5000000`, `fib 30`, `matmul 200`, minimum of 5 repetition
 
 | case | op | J | L-id | L-opt | L-id/J | L-opt/J |
 |---|---|---|---|---|---|---|
-| ponto-Int | construir | 17.7 ms / 3 | 414.6 ms / 15.0M | 122.7 ms / 10.0M | 23.39x | 6.92x |
-| ponto-Int | somar | 3.0 ms / 1 | 131.6 ms / 5.0M | 5.1 ms / 4 | 43.73x | 1.69x |
-| ponto-Float64 | construir | 17.7 ms / 3 | 342.1 ms / 15.0M | 110.8 ms / 10.0M | 19.28x | 6.24x |
-| ponto-Float64 | somar | 4.0 ms / 1 | 119.9 ms / 5.0M | 5.6 ms / 4 | 30.07x | 1.39x |
-| despacho-2args | construir | 14.9 ms / 3 | 306.6 ms / 10.0M | 104.0 ms / 10.0M | 20.53x | 6.97x |
-| despacho-2args | somar | 3.1 ms / 1 | 128.5 ms / 7.5M | 5.8 ms / 4 | 40.83x | 1.84x |
-| hash-table | construir | 243.2 ms / 71 | 698.4 ms / 21.0M | 418.3 ms / 10.0M | 2.87x | 1.72x |
-| hash-table | somar | 135.2 ms / 1 | 411.0 ms / 5.0M | 160.7 ms / 4 | 3.04x | 1.19x |
-| strings | construir | 1.08 s / 30.0M | 2.82 s / 60.0M | 2.55 s / 60.0M | 2.61x | 2.35x |
-| strings | somar | 42.0 ms / 1 | 320.4 ms / 15.0M | 202.0 ms / 10.0M | 7.62x | 4.81x |
-| laco-dotimes | N=5000000 | 2.5 ms / 0 | 4.3 ms / 4 | 4.2 ms / 4 | 1.68x | 1.66x |
-| laco-loop | N=5000000 | 2.5 ms / 0 | 3.6 ms / 4 | 4.3 ms / 4 | 1.42x | 1.68x |
-| coleta-loop | N=5000000 | 10.9 ms / 3 | 11.9 ms / 5 | 11.2 ms / 5 | 1.09x | 1.03x |
-| fib | n=30 | 4.0 ms / 0 | 3.5 ms / 2 | 3.2 ms / 2 | 0.88x | 0.79x |
-| soma-aref | N=5000000 | 2.6 ms / 0 | 54.7 ms / 5.0M | 3.1 ms / 2 | 21.45x | 1.2x |
-| matmul | n=200 | 3.9 ms / 3 | 9.2 ms / 40.0k | 9.0 ms / 7 | 2.37x | 2.34x |
+| ponto-Int | construir | 16.2 ms / 3 | 351.0 ms / 15.0M | 17.1 ms / 7 | 21.63x | 1.05x |
+| ponto-Int | somar | 2.8 ms / 1 | 129.3 ms / 5.0M | 4.8 ms / 4 | 46.25x | 1.7x |
+| ponto-Float64 | construir | 17.1 ms / 3 | 341.5 ms / 15.0M | 18.2 ms / 7 | 19.93x | 1.06x |
+| ponto-Float64 | somar | 3.5 ms / 1 | 128.2 ms / 5.0M | 5.5 ms / 4 | 37.1x | 1.59x |
+| despacho-2args | construir | 15.0 ms / 3 | 307.8 ms / 10.0M | 17.1 ms / 7 | 20.52x | 1.14x |
+| despacho-2args | somar | 3.2 ms / 1 | 128.5 ms / 7.5M | 5.8 ms / 4 | 40.36x | 1.83x |
+| hash-table | construir | 269.7 ms / 71 | 695.6 ms / 21.0M | 342.5 ms / 10.0M | 2.58x | 1.27x |
+| hash-table | somar | 136.3 ms / 1 | 381.9 ms / 5.0M | 140.9 ms / 4 | 2.8x | 1.03x |
+| strings | construir | 985.4 ms / 30.0M | 2.8 s / 60.0M | 2.45 s / 60.0M | 2.84x | 2.49x |
+| strings | somar | 41.2 ms / 1 | 287.6 ms / 15.0M | 193.8 ms / 10.0M | 6.99x | 4.71x |
+| laco-dotimes | N=5000000 | 2.5 ms / 0 | 4.2 ms / 4 | 4.2 ms / 4 | 1.65x | 1.65x |
+| laco-loop | N=5000000 | 2.6 ms / 0 | 3.5 ms / 4 | 4.3 ms / 4 | 1.37x | 1.67x |
+| coleta-loop | N=5000000 | 11.5 ms / 3 | 13.4 ms / 5 | 3.6 ms / 5 | 1.17x | 0.31x |
+| fib | n=30 | 3.6 ms / 0 | 3.2 ms / 2 | 3.3 ms / 2 | 0.9x | 0.92x |
+| soma-aref | N=5000000 | 2.6 ms / 0 | 56.3 ms / 5.0M | 3.2 ms / 2 | 21.53x | 1.21x |
+| matmul | n=200 | 3.8 ms / 3 | 9.3 ms / 40.0k | 8.3 ms / 7 | 2.42x | 2.17x |
 
 Against the targets (L-opt ≤ 1.2, L-id ≤ 3):
 
-- **Building structs** (`ponto`, `despacho`) is 6x to 7x in L-opt, with 10M allocations against 3 in Julia.
-- **Summing over a `Vector{Any}`** (`somar` and `soma-aref` in L-id) is 20x to 44x: every element is boxed and every field access is dynamic.
-- **`strings`** is 2.4x to 4.8x in L-opt, and Julia itself allocates 30M times building them.
-- **`hash-table`** building is 1.7x (L-opt) and 2.9x (L-id).
-- **`laco-*`** and **`matmul`** sit at 1.4x to 2.3x in both versions.
-- `coleta-loop`, `fib` and the L-opt sums are at or near parity.
+- **Summing over a `Vector{Any}`** (`somar` and `soma-aref` in L-id) is 20x to 46x: every element is boxed and every field access is dynamic.
+- **`somar` in L-opt** (`ponto`, `despacho`) is 1.6x to 1.8x, with 4 allocations.
+- **`strings`** is 2.5x to 4.7x in L-opt, and Julia itself allocates 30M times building them.
+- **`hash-table`** building is 1.27x (L-opt) and 2.6x (L-id).
+- **`laco-*`** and **`matmul`** sit at 1.4x to 2.4x in both versions.
+- Building structs in L-opt (`ponto`, `despacho`), `coleta-loop`, `fib` and `soma-aref` are within the target.
+
+### Typed vectors from `julia-type`
+
+`(setq VPf (julia-type (vector pf)))` makes `VPf` a non-constant global, so `(VPf Base:undef n)` has type `Any` to the compiler and every `(setf (aref v i) ...)` allocates. Declare the vector right after creating it:
+
+```lisp
+(let ((v (VPf Base:undef n)))
+  (declare (type (vector pf) v))
+  ...)
+```
+
+With 2M elements this takes the build from 68 ms and 4.0M allocations to 8 ms and 4 allocations. `(the (vector pf) ...)` does not give the same result.
