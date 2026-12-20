@@ -68,8 +68,7 @@ they download, and print Pkg's usual messages.
 ## Example: symbolic simplifier
 
 `lib/symbolic.lia` converts a quoted expression to Symbolics.jl, simplifies it and
-converts it back. Symbolics is not a dependency of Lia: add it to your environment first
-(`(lia--add "Symbolics")`).
+converts it back. Symbolics is a dependency of Lia, so no extra install is needed.
 
 ```lisp
 (load "lib/symbolic.lia")
