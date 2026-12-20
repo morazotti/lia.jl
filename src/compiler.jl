@@ -475,11 +475,90 @@ end
 # name with its type declaration, if any: x or x::T
 _typed(n, decls) = haskey(decls, n) ? Expr(:(::), n, decls[n]) : n
 
-# let bindings: x | (x) | (x init)
+# ---- destructuring patterns (destructuring-bind, let/let*/dolist) ----
+# A pattern is a list or vector: (a (b c) &optional (d 1) &rest r). nil and _ skip an element.
+# Lenient (let, dolist): a missing element is nil and extras are dropped, as in the loop.
+# Strict (destructuring-bind): a missing required element or an extra one without &rest is an error.
+
+_ds_pattern(x) = _islist(x) || x isa AbstractVector
+_ds_items(x) = _islist(x) ? x.args : x
+_ds_skip(x) = x === nothing || x === :_
+
+_ds_seq(x) = x isa Union{AbstractVector,Tuple} ? x : x === nothing ? () : collect(x)
+_ds_nth(t, i::Int) = i <= length(t) ? t[i] : nothing
+_ds_rest(t, i::Int) = Any[t[j] for j in i:length(t)]
+function _ds_check(t, nreq::Int, nmax, pat)
+    n = length(t)
+    (n < nreq || (nmax !== nothing && n > nmax)) &&
+        throw(ArgumentError("destructuring-bind: $(pat) does not match a sequence of $n element$(n == 1 ? "" : "s")" *
+                            " (expected " * (nmax === nothing ? "at least $nreq" : nmax == nreq ? "$nreq" : "$nreq to $nmax") * ")"))
+    nothing
+end
+
+# assignments binding the variables of `pat` to the parts of the Julia expression `src`, and the
+# environment that sees them
+function _destructure(pat, src, env::CEnv, decls, strict::Bool)
+    assigns = Any[]
+    function walk(pat, src, env)
+        items = collect(Any, _ds_items(pat))
+        items = Any[x === :(&) ? Symbol("&rest") : x for x in items]
+        t = _gensym("ds")
+        push!(assigns, Expr(:(=), t, Expr(:call, _R(@__MODULE__, :_ds_seq), src)))
+        opt = findfirst(==(Symbol("&optional")), items)
+        rst = findfirst(==(Symbol("&rest")), items)
+        rst !== nothing && rst != length(items) - 1 &&
+            throw(CompileError("destructuring: &rest must be followed by exactly one pattern, the last: $(print_str(pat))"))
+        opt !== nothing && rst !== nothing && opt > rst &&
+            throw(CompileError("destructuring: &optional after &rest: $(print_str(pat))"))
+        nreq = min(something(opt, length(items) + 1), something(rst, length(items) + 1)) - 1
+        nopt = opt === nothing ? 0 : something(rst, length(items) + 1) - opt - 1
+        strict && push!(assigns, Expr(:(=), _gensym("chk"), Expr(:call, _R(@__MODULE__, :_ds_check), t, nreq,
+                                      rst === nothing ? nreq + nopt : nothing, string(print_str(pat)))))
+        function bind(x, val, env, default=nothing)
+            _ds_skip(x) && return env
+            if x isa Symbol
+                startswith(String(x), "&") && throw(CompileError("destructuring: unexpected $x in $(print_str(pat))"))
+                n = kebab_to_snake(x)
+                _is_special(n, env) &&
+                    throw(CompileError("destructuring: cannot bind the special variable $x"))
+                push!(assigns, Expr(:(=), _typed(n, decls), val))
+                return _bind(env, [n])
+            elseif _ds_pattern(x)
+                u = _gensym("ds")
+                push!(assigns, Expr(:(=), u, val))
+                return walk(x, u, env)
+            end
+            throw(CompileError("destructuring: invalid pattern element $(print_str(x)) in $(print_str(pat))"))
+        end
+        for (i, x) in enumerate(items)
+            if i <= nreq
+                env = bind(x, strict ? Expr(:ref, t, i) : Expr(:call, _R(@__MODULE__, :_ds_nth), t, i), env)
+            elseif opt !== nothing && i > opt && (rst === nothing || i < rst)
+                if _islist(x) && length(x.args) in (1, 2) && x.args[1] isa Symbol
+                    dflt = length(x.args) == 2 ? compile_form(x.args[2], env) : nothing
+                    v = _gensym("opt")
+                    push!(assigns, Expr(:(=), v, Expr(:if, Expr(:call, :<=, i - 1, Expr(:call, :length, t)),
+                                                        Expr(:ref, t, i - 1), dflt)))
+                    env = bind(x.args[1], v, env)
+                else
+                    env = bind(x, Expr(:call, _R(@__MODULE__, :_ds_nth), t, i - 1), env)
+                end
+            elseif rst !== nothing && i == rst + 1
+                env = bind(x, Expr(:call, _R(@__MODULE__, :_ds_rest), t, rst - (opt === nothing ? 0 : 1)), env)
+            end
+        end
+        env
+    end
+    env = walk(pat, src, env)
+    (assigns, env)
+end
+
+# let bindings: x | (x) | (x init) | (pattern init)
 function _let_bindings(bs, who)
     _islist(bs) || throw(CompileError("($who ...): binding list expected"))
     map(bs.args) do b
         b isa Symbol && return (b, nothing)
+        _islist(b) && length(b.args) == 2 && _ds_pattern(b.args[1]) && return (b.args[1], b.args[2])
         _islist(b) && length(b.args) in (1, 2) && b.args[1] isa Symbol ||
             throw(CompileError("($who ...): invalid binding $(print_str(b))"))
         (b.args[1], length(b.args) == 2 ? b.args[2] : nothing)
@@ -490,6 +569,12 @@ end
 function _let_star_dynamic(bs, decls, body, env)
     isempty(bs) && return _body_or_nil(body, env)
     (n, init) = bs[1]
+    if !(n isa Symbol)
+        t = _gensym("ds")
+        assigns, benv = _destructure(n, t, env, decls, false)
+        return Expr(:let, Expr(:block, Expr(:(=), t, compile_form(init, env)), assigns...),
+                    Expr(:block, _let_star_dynamic(bs[2:end], decls, body, benv)))
+    end
     s = kebab_to_snake(n)
     v = compile_form(init, env)
     if _is_special(s, env)
@@ -503,12 +588,19 @@ end
     _arity("let*", a, 1, typemax(Int))
     bs = _let_bindings(a[1], "let*")
     decls, body = parse_declarations(a[2:end])
-    if any(b -> _is_special(kebab_to_snake(b[1]), e), bs)
+    if any(b -> b[1] isa Symbol && _is_special(kebab_to_snake(b[1]), e), bs)
         _let_star_dynamic(bs, decls, body, e)
     else
         env = e
         assigns = Any[]
         for (n, init) in bs
+            if !(n isa Symbol)
+                t = _gensym("ds")
+                push!(assigns, Expr(:(=), t, compile_form(init, env)))
+                as, env = _destructure(n, t, env, decls, false)
+                append!(assigns, as)
+                continue
+            end
             push!(assigns, Expr(:(=), _typed(kebab_to_snake(n), decls), compile_form(init, env)))
             env = _bind(env, [kebab_to_snake(n)])
         end
@@ -529,6 +621,27 @@ end
     end
     bs = _let_bindings(a[1], "let")
     decls, body = parse_declarations(a[2:end])
+    if any(b -> !(b[1] isa Symbol), bs)
+        # patterns: every init first, in parallel, into temporaries; then the names, in order
+        tmps = [_gensym("let") for _ in bs]
+        outer = Any[Expr(:(=), t, compile_form(i, e)) for (t, (_, i)) in zip(tmps, bs)]
+        assigns = Any[]
+        env = e
+        for (t, (n, _)) in zip(tmps, bs)
+            if n isa Symbol
+                s = kebab_to_snake(n)
+                _is_special(s, e) &&
+                    throw(CompileError("let: special variable $n cannot be bound together with a destructuring pattern; use let*"))
+                push!(assigns, Expr(:(=), _typed(s, decls), t))
+                env = _bind(env, [s])
+            else
+                as, env = _destructure(n, t, env, decls, false)
+                append!(assigns, as)
+            end
+        end
+        return Expr(:let, Expr(:block, outer...),
+                    Expr(:block, Expr(:let, Expr(:block, assigns...), _body_or_nil(body, env))))
+    end
     names = [kebab_to_snake(n) for (n, _) in bs]
     inits = [compile_form(i, e) for (_, i) in bs]
     dyn = [_is_special(n, e) for n in names]
@@ -1173,13 +1286,33 @@ end
 @special "dolist" a e begin
     _arity("dolist", a, 1, typemax(Int))
     spec = a[1]
-    _islist(spec) && length(spec.args) in (2, 3) && spec.args[1] isa Symbol ||
+    _islist(spec) && length(spec.args) in (2, 3) && (spec.args[1] isa Symbol || _ds_pattern(spec.args[1])) ||
         throw(CompileError("dolist: (var seq) expected"))
-    v = kebab_to_snake(spec.args[1])
     seq = compile_form(spec.args[2], e)
+    if !(spec.args[1] isa Symbol)
+        decls, body = parse_declarations(a[2:end])
+        v = _gensym("item")
+        return _nil_block(e) do be
+            assigns, benv = _destructure(spec.args[1], v, be, decls, false)
+            Expr(:for, Expr(:(=), v, Expr(:call, _R(@__MODULE__, :_seq), seq)),
+                 _loop_body(Expr(:let, Expr(:block, assigns...), _body_or_nil(body, benv))))
+        end
+    end
+    v = kebab_to_snake(spec.args[1])
     _nil_block(e) do be
         Expr(:for, Expr(:(=), v, Expr(:call, _R(@__MODULE__, :_seq), seq)), _loop_body(_body_or_nil(a[2:end], _bind(be, [v]))))
     end
+end
+
+# (destructuring-bind (a (b c) &optional d &rest r) seq body...): CL-style, nested; a vector, tuple
+# or list. Strict: a missing required element or an extra one (without &rest) is an error.
+@special "destructuring-bind" a e begin
+    _arity("destructuring-bind", a, 2, typemax(Int))
+    _ds_pattern(a[1]) || throw(CompileError("destructuring-bind: pattern (list or vector) expected"))
+    decls, body = parse_declarations(a[3:end])
+    t = _gensym("ds")
+    assigns, benv = _destructure(a[1], t, e, decls, true)
+    Expr(:let, Expr(:block, Expr(:(=), t, compile_form(a[2], e)), assigns...), _body_or_nil(body, benv))
 end
 
 # ---- multiple values: a Tuple, with one value as itself and none as nil ----

@@ -148,6 +148,7 @@ error; `:when` in `doseq` is a `CompileError`; `(empty? {})` raises
 | `(prog1 a f...)`, `(prog2 a b f...)` | evaluate in order, return the first / second value |
 | `(block name f...)`, `(return-from name v)`, `(return v)` | see [block](#block-return-from-and-return) |
 | `(values a b...)`, `(multiple-value-bind ...)` | see [multiple values](#multiple-values) |
+| `(destructuring-bind pattern seq ...)` | see [destructuring](#destructuring) |
 | `(incf place [n])`, `(decf place [n])` | adds or subtracts (default 1) in place; works on any `setf` place |
 | `(push x place)` | prepends `x` to the sequence in `place`: `(setf place (append (vector x) place))`. Builds a new vector (it is not O(1) like a cons); `nil` is the empty sequence. `place` subforms are evaluated twice. Works on any `setf` place (variable, `aref`, `gethash`, mutable struct slot); an immutable struct slot is a `CompileError` |
 | `(loop ...)` | see [loop.md](loop.md) |
@@ -458,6 +459,39 @@ multiple values too.
 `nth-value` counts from 0 and gives `nil` out of range. A function that
 returns several values can be called as an ordinary one: the caller gets the
 tuple.
+
+## Destructuring
+
+`destructuring-bind` takes a list or vector apart by a pattern, as in Common Lisp. The
+sequence can be a vector, a tuple or a list; patterns nest, and `&optional`, `&rest` (or
+Clojure's `&`) work as in a parameter list. `nil` and `_` skip an element.
+
+```lisp
+(destructuring-bind (a (b c) &optional (d 0) &rest r) [1 [2 3] 4 5 6]
+  [a b c d r])                                  ;=> [1, 2, 3, 4, [5, 6]]
+(destructuring-bind [x _ z] [1 2 3] (+ x z))    ;=> 4
+```
+
+`destructuring-bind` is strict: a missing required element, or an extra one when the
+pattern has no `&rest`, raises an `ArgumentError` that names the pattern. An `&optional`
+element is `nil` when missing, or its default `(var default)`; the default can use the
+earlier variables. `&rest` is a `Vector` of what is left (empty when nothing is); it can itself be
+a pattern, `(a &rest (b c))`.
+
+The binding forms take the same patterns, in the place of a name. There the match is
+lenient, as in `loop`: a missing element is `nil` and the extra ones are dropped.
+
+```lisp
+(let [[a b] [1 2]] (+ a b))                     ; a pattern in a [name value ...] vector
+(let* [[a b] [1 2] c (+ a b)] c)                ;=> 3
+(let (((a b) [1 2]) (c 3)) [a b c])             ; the list form: ((pattern init) ...)
+(dolist [(k v) pairs] (print k v))              ; the pattern in place of the variable
+(dolist [[k [x y]] items] ...)
+```
+
+`let` evaluates every init before binding anything, patterns included. In the flat
+`[name value ...]` form a `(a b)` list is a name with an init, so write a pattern there as a
+vector, `[a b]`. A pattern cannot bind a special variable. For `loop`'s own patterns see [loop.md](loop.md).
 
 ## Files
 
