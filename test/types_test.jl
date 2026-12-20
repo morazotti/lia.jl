@@ -52,4 +52,13 @@ using Lia
         @test cmp("(let ((x 1)) (declare (type fixnum x)) x)") ==
               Lia.compile_form(read_string("(let ((x 1)) (declare (type fixnum x)) x)"), Lia.new_env())
     end
+
+    @testset "typed parameters (x type)" begin
+        @test ev("(defn dot8 [(x (vector double-float)) (y (vector double-float))] (+ (first x) (first y))) (dot8 [1.0] [2.0])") == 3.0
+        @test ev("(defun f8 ((x fixnum) &optional (y 2)) (+ x y)) (f8 1 5)") == 6
+        @test ev("((fn [(x fixnum)] (* x 2)) 4)") == 8
+        @test ev("(defn- p8 [(x fixnum)] x) (p8 3)") == 3
+        @test_throws MethodError ev("(defn g8 [(x fixnum)] x) (g8 1.5)")
+        @test ev("(defstruct pt8 x y) (defn px8 [(p pt8)] (pt8-x p)) (px8 (make-pt8 :x 3 :y 4))") == 3
+    end
 end
