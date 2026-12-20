@@ -92,6 +92,13 @@ using Lia
         @test ev("(loop as i from 1 to 3 collect i)") == [1, 2, 3]
         @test ev("(loop for i from 1 upto 3 collecting i)") == [1, 2, 3]
         @test ev("(loop for i from 1 to 3 summing i)") == 6
+        # default sum is seeded by its first term (no Int 0 => no Union{Int,Float64})
+        @test ev("(loop for i in [1.5 2.5] sum i)") === 4.0
+        @test ev("(loop for i in [1.5f0 2.5f0] sum i)") === 4.0f0
+        @test ev("(loop for i from 1 to 0 sum i)") === 0
+        @test ev("(loop for i from 1 to 4 sum i count (evenp i))") == 12
+        @test ev("(loop for i from 1 to 4 count (evenp i) sum i)") == 12
+        @test ev("(loop for i from 1 to 0 count (evenp i) sum i)") === 0
     end
 
     @testset "simple loop" begin
