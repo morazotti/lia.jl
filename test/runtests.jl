@@ -14,6 +14,7 @@ using Lia
     include("compiler_names_test.jl")
     include("values_test.jl")
     include("destructuring_test.jl")
+    include("destructuring_edge_test.jl")
     include("values_edge_test.jl")
     include("small_forms_test.jl")
     include("clojure_test.jl")
