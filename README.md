@@ -177,11 +177,12 @@ operators (`.+`) in symbols.
 | `#\| ... \|#` | block comment |
 | `#+linux x`, `#-linux x` | reads `x` only if the feature is (not) present |
 | `#.(+ 1 2)` | evaluates while reading: `3` (REPL and `-e` only, see [security](docs/reader.md#-read-eval)) |
+| `#(+ % 1)` | anonymous function, `(fn [%1] (+ %1 1))`; `%`, `%1`, `%2`... and `%&` are the arguments |
 
 `[ ]` is the parameter and binding list: `(defn f [x y] ...)`, `(let [a 1 b 2] ...)`
 (the old `(defun f (x y) ...)` and `(let ((a 1)) ...)` are still accepted). The comma is
 whitespace, `~x` and `~@x` unquote inside a quasiquote, and `#_ form` discards a form.
-`#(...)`, `#nA(...)` and `#c(...)` no longer exist. Other `#` dispatches and reader macros
+`#nA(...)` and `#c(...)` no longer exist. Other `#` dispatches and reader macros
 (`#{}`, `#?`, `^`, `@`) do not exist either. Details in [docs/reader.md](docs/reader.md).
 
 ### Forms

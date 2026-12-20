@@ -43,7 +43,7 @@ column. Readers are case-sensitive and accept Unicode in symbols and strings.
 is the same as `((x 1) (y 2))`. The parenthesised forms are still accepted.
 
 Matrices and complex numbers have no `#` syntax: write `(matrix [[1 2] [3 4]])` and
-`(complex 1 2)`. `#(...)`, `#nA(...)` and `#c(...)` give a `ReaderError` that points to
+`(complex 1 2)`. `#nA(...)` and `#c(...)` give a `ReaderError` that points to
 these. Vectors print as `[1 2 3]` and matrices as `(matrix [[1 2] [3 4]])`.
 
 ### Quote and quasiquote
@@ -76,6 +76,26 @@ as a symbol.
 
 Accepted escapes: `\n`, `\t`, `\r`, `\0`, `\"`, `\\` and `\uXXXX`.
 
+### `#(...)` (anonymous functions)
+
+`#(body)` is a short `fn`, as in Clojure. `%` (or `%1`), `%2`, ... are the arguments, and
+`%&` is the rest of them. The arity is the highest `%N` that appears.
+
+| Text | Reads as |
+|------|----------|
+| `#(+ % 1)` | `(fn [%1] (+ %1 1))` |
+| `#(* %1 %2)` | `(fn [%1 %2] (* %1 %2))` |
+| `#(apply + %&)` | `(fn [&rest %&] (apply + %&))` |
+| `#(foo)` | `(fn [] (foo))` |
+
+```lisp
+(map #(* % %) [1 2 3])        ; => [1 4 9]
+(#(+ %1 (apply + %&)) 1 2 3)  ; => 6
+```
+
+The body is one call: `#(+ % 1)` is `(+ % 1)`, so `#(% 1)` calls its first argument. A `#(...)`
+inside another `#(...)` and `%0` are a `ReaderError`. Outside `#(...)`, `%` is an ordinary symbol.
+
 ### Comments
 
 `;` runs to the end of the line. `#| ... |#` is a block comment and can be
@@ -103,8 +123,7 @@ expression is a `ReaderError`.
 
 `#_ form` discards the next form (it reads as a comment).
 
-Only the `#` dispatches above exist. `#{}`, `#?`, `#(` (it was the vector
-syntax and is now an error), `#nA(...)`, `#c(...)`, `^` and the `@` deref do not exist, nor do
+Only the `#` dispatches above exist. `#{}`, `#?`, `#nA(...)`, `#c(...)`, `^` and the `@` deref do not exist, nor do
 `#p` (pathnames), `#S(...)` and user-defined reader macros
 (`set-macro-character`, `set-dispatch-macro-character`). All of them give a
 `ReaderError`. (`#+`, `#-` and `#.` do exist.)
