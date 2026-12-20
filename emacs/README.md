@@ -35,8 +35,14 @@
   the current argument highlighted; Julia names show their first method signature. It asks
   the server (op `doc`) asynchronously, so typing never blocks; answers are cached by
   symbol and dropped with the completion cache after an eval/load-file. Without a live
-  connection it shows nothing. `C-c C-d` (`lia-describe-symbol`, also in `*lia-repl*`)
+  connection it shows nothing. `C-c C-d` (`lia-doc`, alias of `lia-describe-symbol`; also in `*lia-repl*`)
   shows the full doc in `*lia-doc*`.
+- Navigation and macroexpand (`lia-nav.el`): `M-.` (`lia-find-definition`) is an xref
+  backend over the server's op `find-definition` (`M-,` goes back; Julia methods whose
+  source file does not exist are skipped; only forms evaluated with a file, `load-file`
+  or `(load ..)` are known). `C-c C-m` / `C-c M-m` (`lia-macroexpand-1` /
+  `lia-macroexpand`) expand the form at point (starting at point, else the one before
+  it) into `*lia-macroexpansion*` (`q` closes it).
 - `.lisp` files stay out of `lia-mode` unless `lia-mode-handle-lisp-files` is set.
 
 Tests: `emacs -Q --batch -L emacs -L <julia-mode dir> -l emacs/lia-mode-test.el -l emacs/lia-repl-test.el -l emacs/lia-complete-test.el -f ert-run-tests-batch-and-exit`

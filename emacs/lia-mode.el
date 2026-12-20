@@ -20,6 +20,7 @@
 (require 'lia-common)
 (require 'lia-client)
 (require 'lia-complete)
+(require 'lia-nav)
 (require 'lia-repl)
 
 (defcustom lia-mode-handle-lisp-files nil
@@ -242,7 +243,10 @@ result goes."
     (define-key map (kbd "C-c C-b") #'lia-eval-buffer)
     (define-key map (kbd "C-c C-l") #'lia-load-file)
     (define-key map (kbd "C-c C-c") #'lia-interrupt)
-    (define-key map (kbd "C-c C-d") #'lia-describe-symbol)
+    (define-key map (kbd "C-c C-d") #'lia-doc)
+    (define-key map (kbd "M-.") #'lia-find-definition)
+    (define-key map (kbd "C-c C-m") #'lia-macroexpand-1)
+    (define-key map (kbd "C-c M-m") #'lia-macroexpand)
     (define-key map (kbd "C-c C-j") #'lia-compile-to-julia)
     map))
 
@@ -264,7 +268,8 @@ result goes."
   (setq-local comment-start ";")
   (setq-local lisp-indent-function #'lisp-indent-function)
   (font-lock-add-keywords nil lia-font-lock-keywords)
-  (lia-complete-setup))
+  (lia-complete-setup)
+  (lia-nav-setup))
 
 ;;;###autoload
 (add-to-list 'auto-mode-alist '("\\.lia\\'" . lia-mode))
