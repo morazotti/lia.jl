@@ -4,10 +4,10 @@
 ;;          Julia specializes on the argument), Int accumulator
 ;;   L-id:  Vector{Any}, no declarations
 (setq VAnyD (julia-type (vector t)))
-(setq VUnionD (julia-type (Vector (Union dca dcb))))
 
 (defstruct dca (v :type Int))
 (defstruct dcb (v :type Int))
+(setq VUnionD (julia-type (Vector (Union dca dcb))))   ; after the defstructs, so the types exist
 (defmethod comb ((a dca) (b dca)) (+ (dca-v a) (dca-v b)))
 (defmethod comb ((a dca) (b dcb)) (- (dca-v a) (dcb-v b)))
 (defmethod comb ((a dcb) (b dca)) (* 2 (dcb-v a)))
