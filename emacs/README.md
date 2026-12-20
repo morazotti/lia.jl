@@ -39,6 +39,23 @@
   shows the full doc in `*lia-doc*`.
 - `.lisp` files stay out of `lia-mode` unless `lia-mode-handle-lisp-files` is set.
 
-Tests: `emacs -Q --batch -L emacs -L <julia-mode dir> -l emacs/lia-mode-test.el -l emacs/lia-repl-test.el -l emacs/lia-complete-test.el -f ert-run-tests-batch-and-exit`
+## Tests
 
-Against a real server (needs julia): `emacs -Q --batch -L emacs -L <julia-mode dir> -l emacs/lia-complete-real-test.el -f ert-run-tests-batch-and-exit`
+All the suites, in one command (ERT, batch):
+
+```sh
+emacs -Q --batch -L emacs -L <julia-mode dir> \
+  -l emacs/lia-mode-test.el -l emacs/lia-repl-test.el -l emacs/lia-complete-test.el \
+  -l emacs/lia-repl-use-test.el -l emacs/lia-complete-real-test.el \
+  -f ert-run-tests-batch-and-exit
+```
+
+- Covers indentation, font-lock, LaTeX to Unicode, parsing of server messages, and the
+  integration with a real server (eval, several forms, errors with line, interrupt,
+  complete and doc).
+- `-L <julia-mode dir>` is the directory of `julia-mode`, for its LaTeX table. Without it the
+  LaTeX tests are skipped, the rest runs.
+- `lia-repl-use-test.el` and `lia-complete-real-test.el` start a real `lia --server`, so they
+  need `julia`; the whole run takes about 80 s. For a quick run without julia, leave those two
+  files out.
+- Navigation (`find-definition`) tests live with `lia-nav.el`, in `lia-mode-test.el`.
