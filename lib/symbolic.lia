@@ -1,10 +1,13 @@
-;; Symbolic simplifier: Lia s-expression ->	Symbolics.jl -> simplify -> Lia.
-;; Symbolics is a dependency of Lia (Project.toml).
+;; Symbolic simplifier: Lia s-expression -> Symbolics.jl -> simplify -> Lia.
+;; Symbolics is not a dependency of Lia: the first (require 'symbolic) adds it to the
+;; user's environment (see docs/packages.md).
 ;;   (simplify '(+ x x))        => [* 2 x]
 ;;   (simplify '(- (^ x 2) (^ x 2)))  => 0
 ;; Quoted lists are vectors, so an expression is a vector whose first element
 ;; is the operator; a symbol becomes a Symbolics variable.
 (ns symbolic)
+(when (nil? (Base:find_package "Symbolics"))
+  (lia--add Symbolics :version "7.53.4"))
 (using Symbolics)
 
 (defn num? [x] (isa x Number))
