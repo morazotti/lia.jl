@@ -71,6 +71,19 @@ function _out_path(ctx::AotCtx, real::String)
     joinpath(ctx.outdir, splitext(rel)[1] * ".jl")
 end
 
+# `(ns x (:require ...))` and a top-level `(require ...)` need the libraries compiled too, which
+# `lia compile` does not do yet: a clear error at compile time, not a broken .jl.
+function _check_no_require(f)
+    _islist(f) && !isempty(f.args) || return
+    h = f.args[1]
+    h === :require && throw(CompileError("compile: (require ...) is not supported by lia compile yet"))
+    h === :ns || return
+    for c in f.args[3:end]
+        _islist(c) && !isempty(c.args) && c.args[1] isa QuoteNode &&
+            c.args[1].value in (:require, :use, Symbol("require-jl")) &&
+            throw(CompileError("compile: (ns ... (:$(c.args[1].value) ...)) is not supported by lia compile yet"))
+    end
+end
 function _compile_file!(ctx::AotCtx, path::String, out::String)
     real = realpath(path)
     haskey(ctx.done, real) && return ctx.done[real]
@@ -81,6 +94,7 @@ function _compile_file!(ctx::AotCtx, path::String, out::String)
     push!(ctx.stack, real)
     srcs = String[real]
     body = String[]
+    env0 = ctx.env   # the namespace this file starts in; it is back in place when the file ends
     try
         r = PosReader(IOBuffer(read(path, String)))
         while true
@@ -104,9 +118,11 @@ function _compile_file!(ctx::AotCtx, path::String, out::String)
                                                 Expr(:call, :joinpath, :(@__DIR__), rel))))
                     end
                 else
+                    _check_no_require(f)
                     ex = compile_form(f, ctx.env)
                     Base.invokelatest(Core.eval, ctx.env.mod, ex)
                     push!(body, string(Base.remove_linenums!(_portable(ex, ctx.env.mod))))
+                    ctx.env = next_env(f, ctx.env)   # after (ns x) the forms are compiled in x
                 end
             catch e
                 e isa InterruptException && rethrow()
@@ -116,6 +132,7 @@ function _compile_file!(ctx::AotCtx, path::String, out::String)
         end
     finally
         pop!(ctx.stack)
+        ctx.env = env0
     end
     srcs = unique(srcs)
     ctx.deps[real] = srcs

@@ -32,6 +32,52 @@ function _same(dir; main="main.lisp")
     res
 end
 
+@testset "AOT: ns" begin
+    # the compiler follows ns, as the loaders do; the definitions still go where they went
+    @testset "ns without :require compiles and prints what the interpreter prints" begin
+        mktempdir() do d
+            _wr(d, "main.lia", "(ns solo)\n(defn f [] 41)\n(println (f))\n")
+            _same(d; main="main.lia")
+        end
+    end
+
+    @testset "a macro defined after ns is used by the forms that follow it" begin
+        mktempdir() do d
+            _wr(d, "main.lia", "(ns m1)\n(defmacro twice [x] `(* 2 ~x))\n(println (twice 4))\n")
+            _same(d; main="main.lia")
+        end
+    end
+
+    @testset "the ns of a loaded file does not leak into the file that loads it" begin
+        mktempdir() do d
+            _wr(d, "a.lia", "(ns a)\n(defn h [] 1)\n")
+            _wr(d, "main.lia", "(load \"a\")\n(defn g [] 2)\n(println (g))\n")
+            _same(d; main="main.lia")
+        end
+    end
+
+    # (:require ...) needs the libraries compiled too: not yet, and it says so
+    @testset ":require, :use and :require-jl in ns, and a top-level require, are a clear error" begin
+        for (src, what) in [("(ns main (:require [util :as u]))\n(println 1)\n", ":require"),
+                            ("(ns main (:use util))\n(println 1)\n", ":use"),
+                            ("(ns main (:require-jl Statistics))\n(println 1)\n", ":require-jl"),
+                            ("(require 'util)\n(println 1)\n", "require")]
+            mktempdir() do d
+                _wr(d, "util.lia", "(ns util)\n(defn f [] 1)\n")
+                _wr(d, "main.lia", src)
+                err = try
+                    compile_lisp(joinpath(d, "main.lia"); out=joinpath(d, "out", "main.jl")); nothing
+                catch e
+                    e
+                end
+                @test err isa Lia.FileError
+                @test occursin(what, sprint(showerror, err.inner))
+                @test occursin("not supported", sprint(showerror, err.inner))
+                @test !isfile(joinpath(d, "out", "main.jl"))
+            end
+        end
+    end
+end
 @testset "AOT: edge cases" begin
     @testset "diamond: shared dependency reloaded as in the interpreter" begin
         mktempdir() do d
