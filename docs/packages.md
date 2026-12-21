@@ -1,6 +1,6 @@
 # Packages
 
-Lia uses Julia's packages. `(using X)` and `(import-julia X)` load a package
+Lia uses Julia's packages. `(jl-require X)` (`using` is an alias, and `(import-julia X)` still works) loads a package
 that is installed in the **user's environment**: the one Lia was started in,
 chosen like a Python venv. Lia's own `Project.toml` and `Manifest.toml` are
 never changed.

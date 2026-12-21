@@ -28,24 +28,38 @@ Base.Math:pi             ;=> π
 A name that does not exist raises `UndefinedSymbolError`, naming the symbol and the
 module (`nope (em LinearAlgebra)`).
 
-## Loading modules: `import-julia` and `using`
+## Loading modules: `jl-require`
 
-Modules outside `Base` are loaded with `import-julia` or `using`. Both apply to the
-current environment or file, and the module must be installed in your Julia
-project:
+Modules outside `Base` are loaded with `jl-require`, which takes the same specs as
+`require` ([namespaces.md](namespaces.md)). It applies to the current environment or file, and the
+module must be installed in your Julia project:
 
 ```lisp
-(import-julia LinearAlgebra :as la)
-(la:norm [3.0 4.0])                   ;=> 5.0
-(la:dot [1.0 2.0] [3.0 4.0])         ;=> 11.0
+(jl-require [LinearAlgebra :as la])
+(la:norm [3.0 4.0])                          ;=> 5.0
+(la:dot [1.0 2.0] [3.0 4.0])                ;=> 11.0
 
-(import-julia Statistics)              ; no alias: use the module name
-(Statistics:mean [1.0 2.0 3.0])       ;=> 2.0
+(jl-require Statistics)                      ; no alias: use the module name
+(Statistics:mean [1.0 2.0 3.0])              ;=> 2.0
 
-(using LinearAlgebra)                  ; brings the exported names in
-(using LinearAlgebra (normalize))      ; only the listed names
+(jl-require [LinearAlgebra :refer [normalize]]   ; only the listed names come in
+            [Statistics :as st :refer :all])     ; every export comes in
 (normalize [3.0 4.0])
 ```
+
+A spec is `Mod` or `[Mod option...]`, with `:as alias` (`(la:norm v)` is `LinearAlgebra.norm(v)`) and
+`:refer [names]` or `:refer :all`. As in `require`, nothing comes in unqualified unless `:refer`
+asks for it. In a namespace the same specs go in the `:require-jl` clause:
+
+```lisp
+(ns my.app
+  (:require [my.util :as u])                      ; a Lia namespace
+  (:require-jl [LinearAlgebra :as la :refer [normalize]] Statistics))   ; a Julia module
+```
+
+`using` is an alias of `jl-require` (it is not a clause of `ns`). `(using Mod)` keeps Julia's meaning,
+the exported names come in, and `(using Mod (a b))` brings only `a` and `b`; `(using [Mod ...])` with a
+vector is a `jl-require` spec. `(import-julia Mod :as m)` still works and is `(jl-require [Mod :as m])`.
 
 A missing module raises `ModuleLoadError` with its name. Module names are literal
 (not evaluated); `A.B` is allowed.
@@ -107,7 +121,7 @@ example `(coerce 1.5 'single-float)` is still `Float64`) are in
 ## Errors
 
 - `UndefinedSymbolError`: unknown name, plain or `Mod:name`.
-- `ModuleLoadError`: `import-julia` or `using` of a module that is not installed.
+- `ModuleLoadError`: `jl-require`, `using`, `import-julia` or `:require-jl` of a module that is not installed.
 - Julia's own errors (`MethodError`, `BoundsError`, `DomainError`,
   `DimensionMismatch`...) come through unchanged.
 

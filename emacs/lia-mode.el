@@ -47,7 +47,7 @@
                 (declaim . 0) (defsetf . 2) (define-setf-expander . 2)
                 (dotimes . 1) (dolist . 1) (while . 1) (multiple-value-bind . 2)
                 (with-open-file . 1) (block . 1) (case . 1) (ecase . 1)
-                (using . 0) (julia-type . 0)
+                  (using . 0) (jl-require . 0) (julia-type . 0)
                 ;; Clojure forms
                 (fn . 1) (loop . 1) (doseq . 1) (for . 1) (match . 1) (if-let . 1) (when-let . 1)
                 (when-not . 1) (if-not . 1) (ns . 1) (def . 1) (defn- . defun)))
@@ -149,7 +149,7 @@ Group 1 is the head, group 2 the name (absent while it is not typed yet)."
                                  "defstruct" "defsetf" "define-setf-expander"
                                  "def" "defvar" "defparameter" "ns"))
      (1 font-lock-keyword-face) (2 font-lock-function-name-face nil t))
-    (,(concat "(" (regexp-opt '("declaim" "while" "using" "import-julia" "julia-type"
+    (,(concat "(" (regexp-opt '("declaim" "while" "using" "jl-require" "import-julia" "julia-type"
                                   "mapv" "multiple-value-call" "multiple-value-list"
                                   "nth-value" "with-open-file" "return" "->" "->>"
                                   "fn" "loop" "recur" "doseq" "for" "match" "if-let" "when-let"

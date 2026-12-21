@@ -100,7 +100,7 @@ lia> (mapv dobro [1 2 3])
 
 ### User packages (like a venv)
 
-`(using X)` and `(import-julia X)` load packages from the **user's
+`(jl-require X)` (or `(using X)`, its alias) loads packages from the **user's
 environment**: the one Lia was called in, like a Python venv. The first that
 exists wins:
 

@@ -85,6 +85,15 @@
       (font-lock-ensure)
       (should (eq (lia-test--face-of "def") 'font-lock-keyword-face)))))
 
+(ert-deftest lia-mode/jl-require ()
+  ;; a keyword of the font-lock, and indented as `using' (the specs line up under the first one)
+  (lia-test--with "(jl-require [LinearAlgebra :as la]\n[Statistics :as st])\n(ns a\n(:require-jl [Statistics]))"
+    (indent-region (point-min) (point-max))
+    (font-lock-ensure)
+    (should (eq (lia-test--face-of "jl-require") 'font-lock-keyword-face))
+    (should (equal (buffer-substring-no-properties (point-min) (point-max))
+                   "(jl-require [LinearAlgebra :as la]\n\t    [Statistics :as st])\n(ns a\n  (:require-jl [Statistics]))"))))
+
 (ert-deftest lia-mode/latexsub ()
   (skip-unless (featurep 'julia-mode-latexsubs))
   (lia-test--with "(f \\alpha"

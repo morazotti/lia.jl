@@ -21,11 +21,12 @@ do not collide with another namespace's. The REPL and `lia file.lia` start in `u
 | `(in-ns 'name)` | enters the namespace, creating it empty; nothing is loaded |
 | `(require 'lib)`, `(require '[lib :as a :refer [x y]])` | loads `lib` (once; `:reload` runs it again) and sets up the alias and the refers in the **current** namespace |
 | `(:require spec...)` | in `ns`: the same as `require`; a `spec` is `lib` or `[lib option...]` |
+| `(:require-jl spec...)` | in `ns`: the same specs for **Julia modules**, as `(jl-require spec...)`: `(:require-jl [LinearAlgebra :as la :refer [normalize]])` |
 | `(:use lib)` | `[lib :refer :all]` |
 | `(:refer-clojure ...)` | accepted and ignored |
 
 `spec` options: `:as alias` (a short name for `alias/name`), `:refer [names]` (use `names` unqualified)
-and `:refer :all`.
+and `:refer :all`. A Julia module takes the same options, see [julia-interop.md](julia-interop.md).
 
 `ns` and `in-ns` switch the namespace of the **top-level** loops: the REPL (whose prompt becomes
 `λia my.app> `), a file being loaded, `-e`, `eval_string`/`load_string` and each server session. Inside

@@ -169,10 +169,12 @@ function _ns_runtime(name::Symbol, clauses::Base.RefValue)
         kw = c.args[1].value
         if kw === :require || kw === :use
             foreach(s -> _require_spec!(env, s; use=kw === :use), c.args[2:end])
+        elseif kw === Symbol("require-jl")
+            foreach(s -> _jl_require_spec!(env.mod, s), c.args[2:end])
         elseif kw === Symbol("refer-clojure")
             nothing
         else
-            throw(CompileError("ns: unsupported clause (:$kw ...); use :require or :use"))
+            throw(CompileError("ns: unsupported clause (:$kw ...); use :require, :require-jl or :use"))
         end
     end
     name

@@ -1227,17 +1227,79 @@ function _import_julia(mod::Module, path::Vector{Symbol}, name::Symbol, alias)
     m
 end
 
-# (using Mod) / (using Mod (a b)): brings the exported names (or only the listed ones) into env.
-@special "using" a e begin
-    _arity("using", a, 1, 2)
-    path = _modpath(a[1], "using")
-    names = Symbol[]
-    if length(a) == 2
-        _islist(a[2]) || throw(CompileError("using: name list expected, got $(print_str(a[2]))"))
-        all(x -> x isa Symbol, a[2].args) || throw(CompileError("using: names must be symbols"))
-        names = Symbol[kebab_to_snake(x) for x in a[2].args]
+# ---- jl-require: the Julia side of `require` ------------------------------------------------
+#
+#   (jl-require [Mod :as m :refer [f g]] Other ...)
+#
+# A spec is `Mod` or `[Mod option...]`, with `:as alias` (`(m:f x)` is `Mod.f(x)`) and
+# `:refer [names]` or `:refer :all` (the names, or every export, come in unqualified). As in
+# `require`, nothing is brought in unless `:refer` asks for it. In `ns` it is the clause
+# `(:require-jl spec...)`. Returns (module path, name as written, alias, refer).
+function _jl_spec(spec, who)
+    spec = _ns_unquote(spec)
+    lib, opts = spec isa AbstractVector && !isempty(spec) ? (spec[1], spec[2:end]) : (spec, Any[])
+    path = _modpath(lib, who)
+    iseven(length(opts)) || throw(CompileError("$who: odd options in $(print_str(spec))"))
+    alias, refer = nothing, nothing
+    for i in 1:2:length(opts)
+        k, v = _kw(opts[i]), opts[i+1]
+        if k === :as
+            v isa Symbol || throw(CompileError("$who: :as expects a symbol, got $(print_str(v))"))
+            alias = kebab_to_snake(v)
+        elseif k === :refer
+            refer = _kw(v) === :all ? :all :
+                    v isa AbstractVector && all(x -> x isa Symbol, v) ? Symbol[kebab_to_snake(x) for x in v] :
+                    throw(CompileError("$who: :refer expects a vector of names or :all"))
+        else
+            throw(CompileError("$who: unknown option $(print_str(opts[i]))"))
+        end
     end
-    Expr(:call, _R(@__MODULE__, :_using_julia), e.mod, path, QuoteNode(a[1]), names)
+    path, lib, alias, refer
+end
+
+function _jl_require_julia(mod::Module, path::Vector{Symbol}, name::Symbol, alias, refer)
+    m = _load_julia(mod, path, name)
+    alias === nothing || Core.eval(mod, Expr(:(=), alias, m))
+    if refer === :all
+        Core.eval(mod, Expr(:using, Expr(:., path...)))
+    elseif refer isa AbstractVector && !isempty(refer)
+        Core.eval(mod, Expr(:using, Expr(:(:), Expr(:., path...), (Expr(:., n) for n in refer)...)))
+    end
+    nothing
+end
+
+# One spec at run time, for the `:require-jl` clause of `ns`.
+_jl_require_spec!(mod::Module, spec; who="ns :require-jl") = _jl_require_julia(mod, _jl_spec(spec, who)...)
+
+@special "jl-require" a e begin
+    _arity("jl-require", a, 1, typemax(Int))
+    calls = Any[]
+    for spec in a
+        path, lib, alias, refer = _jl_spec(spec, "jl-require")
+        push!(calls, Expr(:call, _R(@__MODULE__, :_jl_require_julia), e.mod, path, QuoteNode(lib),
+                          alias === nothing ? nothing : QuoteNode(alias),
+                          refer isa Symbol ? QuoteNode(refer) : refer))
+    end
+    Expr(:block, calls..., nothing)
+end
+
+# (using Mod) / (using Mod (a b)): Julia's `using`, the exported names (or only the listed ones) come
+# in. `(using [Mod :as m :refer [f]] ...)` is `jl-require`.
+@special "using" a e begin
+    _arity("using", a, 1, typemax(Int))
+    if a[1] isa Symbol
+        _arity("using", a, 1, 2)
+        path = _modpath(a[1], "using")
+        names = Symbol[]
+        if length(a) == 2
+            _islist(a[2]) || throw(CompileError("using: name list expected, got $(print_str(a[2]))"))
+            all(x -> x isa Symbol, a[2].args) || throw(CompileError("using: names must be symbols"))
+            names = Symbol[kebab_to_snake(x) for x in a[2].args]
+        end
+        Expr(:call, _R(@__MODULE__, :_using_julia), e.mod, path, QuoteNode(a[1]), names)
+    else
+        SPECIAL[Symbol("jl-require")](a, e)
+    end
 end
 
 # (import-julia Mod) / (import-julia Mod :as la): (la:norm v) resolves to Mod.norm.
