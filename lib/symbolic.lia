@@ -1,4 +1,4 @@
-;; Symbolic simplifier: Lia s-expression -> Symbolics.jl -> simplify -> Lia.
+;; Symbolic simplifier: Lia s-expression ->	Symbolics.jl -> simplify -> Lia.
 ;; Symbolics is a dependency of Lia (Project.toml).
 ;;   (simplify '(+ x x))        => [* 2 x]
 ;;   (simplify '(- (^ x 2) (^ x 2)))  => 0

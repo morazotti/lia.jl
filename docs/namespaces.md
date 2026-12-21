@@ -47,7 +47,9 @@ that says so.
 2. the folder of the file that is loading, each of its parents, and the `src/` of each: so a
    project with `src/my/app.lia` and `src/my/util.lia` finds the second from the first, from any
    working directory;
-3. the working directory and its `src/`.
+3. the working directory and its `src/`;
+4. the `lib/` of the Lia installation, so its libraries load from any project:
+   `(require '[symbolic :as s])`.
 
 Dashes in the name become underscores in the path: `my-app.core` is `my_app/core.lia`. A required
 file normally begins with its `(ns name)`; if it defines another namespace, `require` fails. A

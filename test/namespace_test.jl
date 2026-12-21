@@ -121,6 +121,10 @@ using Lia
         withenv("LIA_PATH" => other) do
             @test run("(ns p-a (:require [extlib :as e]))\n(e/ext)")[1] === :ext
         end
+        # the lib/ of the installation is found from any working directory
+        cd(mktempdir()) do
+            @test Lia._ns_file(:symbolic) == joinpath(Lia.LIA_LIB_DIR, "symbolic.lia")
+        end
     end
 
     @testset "loading a file with ns" begin

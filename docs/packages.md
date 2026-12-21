@@ -69,12 +69,13 @@ they download, and print Pkg's usual messages.
 
 `lib/symbolic.lia` converts a quoted expression to Symbolics.jl, simplifies it and
 converts it back. Symbolics is a dependency of Lia, so no extra install is needed.
+The `lib/` of the Lia installation is on the `require` search path, so it loads from any project.
 
 ```lisp
-(load "lib/symbolic.lia")
-(symbolic/simplify '(+ x x))             ; => [* 2 x]
-(symbolic/simplify '(* x (^ x 2)))       ; => [^ x 3]
-(symbolic/simplify '(- (^ x 2) (^ x 2))) ; => 0
+(require '[symbolic :as s])
+(s/simplify '(+ x x))             ; => [* 2 x]
+(s/simplify '(* x (^ x 2)))       ; => [^ x 3]
+(s/simplify '(- (^ x 2) (^ x 2))) ; => 0
 ```
 
 Quoted lists are vectors, so the result is a vector whose first element is the operator;

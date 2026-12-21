@@ -6,8 +6,9 @@
 # as `ns/name`, through an alias (`:as`) or the full name, or unqualified after `:refer`.
 # `(require 'a.b)` runs the file `a/b.lia` (or `.lisp`) the first time: it is searched in
 # `LIA_PATH` (a list separated by `:`), and from the folder of the file that is loading up to the
-# root, also in each `src/`, then the working directory and its `src/`. Dashes in the name become
-# underscores in the file name (`my-app.core` is `my_app/core.lia`).
+# root, also in each `src/`, then the working directory and its `src/`, and last the `lib/` of the
+# Lia installation. Dashes in the name become underscores in the file name (`my-app.core` is
+# `my_app/core.lia`).
 #
 # The top-level loops (REPL, files, server, eval_string) call `next_env` after a form, so that
 # an `ns` or `in-ns` form changes the namespace the next forms are compiled in. An `ns` inside
@@ -50,6 +51,9 @@ end
 
 # ---- finding and loading files ------------------------------------------------------------
 
+"The `lib/` folder of the Lia installation: its libraries (`symbolic`...) are found by `require` from any project."
+const LIA_LIB_DIR = normpath(joinpath(@__DIR__, "..", "lib"))
+
 function _ns_roots()
     roots = String[split(get(ENV, "LIA_PATH", ""), ':'; keepempty=false)...]
     if !isempty(LOADING)
@@ -61,7 +65,7 @@ function _ns_roots()
             d = nd
         end
     end
-    push!(roots, pwd(), joinpath(pwd(), "src"))
+    push!(roots, pwd(), joinpath(pwd(), "src"), LIA_LIB_DIR)
     unique(roots)
 end
 
