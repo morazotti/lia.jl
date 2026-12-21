@@ -166,6 +166,7 @@ operators (`.+`) in symbols.
 | `:alpha` | the `Symbol` `:alpha` |
 | `Plot:plot` | `Plot.plot` (qualified module access) |
 | `x::T` | type annotation |
+| `^fixnum x`, `^(or fixnum null) x` | type hint, see [docs/types.md](docs/types.md) |
 | `@time`, `@inbounds` | Julia macros, passed through |
 | `[1 2 3]` | `Vector` |
 | `(matrix [[1 2] [3 4]])` | `Matrix` |
@@ -183,7 +184,8 @@ operators (`.+`) in symbols.
 (the old `(defun f (x y) ...)` and `(let ((a 1)) ...)` are still accepted). The comma is
 whitespace, `~x` and `~@x` unquote inside a quasiquote, and `#_ form` discards a form.
 `#nA(...)` and `#c(...)` no longer exist. Other `#` dispatches and reader macros
-(`#{}`, `#?`, `^`, `@`) do not exist either. Details in [docs/reader.md](docs/reader.md).
+(`#{}`, `#?`, `@`) do not exist either. A symbol that starts with `^` is a type hint (`^fixnum`),
+and a bare `^` is still the power operator. Details in [docs/reader.md](docs/reader.md).
 
 ### Forms
 

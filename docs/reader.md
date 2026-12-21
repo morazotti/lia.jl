@@ -123,10 +123,16 @@ expression is a `ReaderError`.
 
 `#_ form` discards the next form (it reads as a comment).
 
-Only the `#` dispatches above exist. `#{}`, `#?`, `#nA(...)`, `#c(...)`, `^` and the `@` deref do not exist, nor do
+Only the `#` dispatches above exist. `#{}`, `#?`, `#nA(...)`, `#c(...)` and the `@` deref do not exist, nor do
 `#p` (pathnames), `#S(...)` and user-defined reader macros
 (`set-macro-character`, `set-dispatch-macro-character`). All of them give a
 `ReaderError`. (`#+`, `#-` and `#.` do exist.)
+
+### `^` type hints
+
+A symbol that starts with `^` and has more characters is one symbol, `^fixnum`: the compiler reads it
+as a type hint in `defn`, `fn`, `defmethod`, `let` and `loop` (see [types.md](types.md)). A bare `^` before
+a list, `^(or fixnum null) x`, is a compound hint, and a bare `^` anywhere else is the power operator.
 
 ### `#.` (read-eval)
 
