@@ -237,6 +237,7 @@ result goes."
     (set-keymap-parent map lisp-mode-shared-map)
     (define-key map (kbd "TAB") #'lia-latexsub-or-indent)
     (define-key map (kbd "C-c C-z") #'lia-switch-to-repl)
+    (define-key map (kbd "C-c M-r") #'lia-restart-repl)
     (define-key map (kbd "C-x C-e") #'lia-eval-last-sexp)
     (define-key map (kbd "C-M-x")   #'lia-eval-defun)
     (define-key map (kbd "C-c C-r") #'lia-eval-region)

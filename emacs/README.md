@@ -13,7 +13,8 @@ Full documentation: [docs/emacs.md](../docs/emacs.md).
   and `[..]` as balanced brackets.
 - Evaluation through the client of `lia --server` (`lia-repl.el`, `lia-client.el`):
   `C-c C-z` shows `*lia-repl*` (starting the server if needed), `C-x C-e`, `C-M-x`,
-  `C-c C-r`, `C-c C-b`, `C-c C-l` (`load-file`) send code to it; `C-c C-j` runs `lia compile`.
+  `C-c C-r`, `C-c C-b`, `C-c C-l` (`load-file`) send code to it; `C-c C-j` runs `lia compile`;
+  `C-c M-r` (`lia-restart-repl`) restarts the server and reconnects the REPL with a new session.
 - LaTeX to Unicode (`lia-common.el`): `\alpha<TAB>` becomes `α` in `lia-mode` and in
   `*lia-repl*`, and as `completion-at-point`. It uses the table of `julia-mode`
   (`julia-mode-latexsubs`), which is optional; without it TAB only indents

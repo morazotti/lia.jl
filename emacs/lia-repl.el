@@ -3,6 +3,7 @@
 ;; - M-x lia-jack-in       starts `lia --server' and opens *lia-repl* on it
 ;; - M-x lia-connect       connects to a running server (port from .lia-port)
 ;; - M-x lia-switch-to-repl
+;; - M-x lia-restart-repl   restarts the server and reconnects *lia-repl* (C-c M-r)
 ;;
 ;; The *lia-repl* buffer: RET evaluates the input when it is a complete form
 ;; (otherwise it inserts a new line), with the value, the output and the error
@@ -78,6 +79,7 @@
     (define-key map (kbd "C-c M-o") #'lia-repl-clear)
     (define-key map (kbd "C-c C-l") #'lia-repl-clear)
     (define-key map (kbd "C-c C-q") #'lia-quit)
+    (define-key map (kbd "C-c M-r") #'lia-restart-repl)
     (define-key map (kbd "C-c C-d") #'lia-describe-symbol)
     (define-key map (kbd "M-p") #'lia-repl-previous-input)
     (define-key map (kbd "M-n") #'lia-repl-next-input)
@@ -411,6 +413,53 @@ CALLBACK (default `lia-repl-open') is called with the connection."
         (lia-repl--write-history)
         (lia-repl--fresh-line)
         (lia-repl--insert "; disconnected\n" 'font-lock-comment-face)))))
+
+(defun lia--stop-server (conn)
+  "Closes CONN and stops the `lia --server' of `lia-jack-in', waiting until it exits.
+The server removes its .lia-port when it stops: a new server must not start
+before that, or the old one would delete the file of the new one."
+  (let* ((buf (get-buffer lia-server-buffer-name))
+         (proc (and buf (get-buffer-process buf)))
+         (wait (lambda (seconds)
+                 (let ((deadline (+ (float-time) seconds)))
+                   (while (and (process-live-p proc) (< (float-time) deadline))
+                     (accept-process-output nil 0.1))))))
+    ;; `lia-client-close' interrupts the server that this client started
+    (when conn (lia-client-close conn))
+    (when (and (process-live-p proc)
+               (not (and conn (eq proc (lia-client-conn-server-process conn)))))
+      (interrupt-process proc))
+    (funcall wait 3)
+    ;; a SIGINT right after the first connection can be lost (docs/server.md)
+    (when (process-live-p proc)
+      (interrupt-process proc)
+      (funcall wait 3))
+    (when (process-live-p proc)
+      (delete-process proc))))
+
+;;;###autoload
+(defun lia-restart-repl (&optional callback)
+  "Restarts the server of `lia-jack-in' and reconnects *lia-repl* to the new one.
+The session starts empty (definitions and *1 *2 *3 are gone); the buffer keeps
+its scrollback and its history. Without a connection it is a jack-in. A server
+that was not started by jack-in (`lia-connect') cannot be restarted from here.
+CALLBACK (default `lia-repl-open') is called with the new connection; returns
+the new server process."
+  (interactive)
+  (let* ((buf (get-buffer lia-repl-buffer-name))
+         (conn (or (and buf (buffer-local-value 'lia-repl--conn buf)) lia-client-current)))
+    (when (and (lia-client-live-p conn)
+               (not (process-live-p (lia-client-conn-server-process conn))))
+      (user-error "This server was not started by jack-in: restart it and use M-x lia-connect"))
+    (lia--stop-server conn)
+    (lia-complete-invalidate)
+    (when (boundp 'lia--pending-evals) (set 'lia--pending-evals nil))
+    (when buf
+      (with-current-buffer buf
+        (setq lia-repl--eval-id nil)
+        (lia-repl--fresh-line)
+        (lia-repl--insert "; restarting Lia\n" 'font-lock-comment-face)))
+    (lia-jack-in callback)))
 
 (provide 'lia-repl)
 ;;; lia-repl.el ends here

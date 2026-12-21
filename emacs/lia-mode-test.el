@@ -51,7 +51,7 @@
   (dolist (k '(("C-c C-z" . lia-switch-to-repl) ("C-x C-e" . lia-eval-last-sexp)
                ("C-M-x" . lia-eval-defun) ("C-c C-r" . lia-eval-region)
                ("C-c C-b" . lia-eval-buffer) ("C-c C-l" . lia-load-file)
-               ("C-c C-j" . lia-compile-to-julia)))
+               ("C-c C-j" . lia-compile-to-julia) ("C-c M-r" . lia-restart-repl)))
     (should (eq (lookup-key lia-mode-map (kbd (car k))) (cdr k)))))
 
 (ert-deftest lia-mode/find-file-activates-mode ()

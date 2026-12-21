@@ -250,4 +250,50 @@
       (when (get-buffer lia-repl-buffer-name)
         (let ((kill-buffer-query-functions nil)) (kill-buffer lia-repl-buffer-name))))))
 
+(ert-deftest lia-repl/restart-gives-a-new-session ()
+  (skip-unless (executable-find "julia"))
+  (let* ((lia-program (expand-file-name "bin/lia" lia-test--root))
+         (lia-repl-history-file nil)
+         (default-directory lia-test--root)
+         (conn nil) (conn2 nil)
+         (proc (lia-jack-in (lambda (c) (setq conn c)))))
+    (unwind-protect
+        (progn
+          (should (lia-test--wait (lambda () conn)))
+          (save-window-excursion
+            (with-current-buffer (lia-repl-open conn)
+              (lia-test--eval-in-repl "(def survivor 42)")
+              (lia-test--eval-in-repl "survivor")
+              (should (string-match-p "lia> survivor\n42\n"
+                                      (buffer-substring-no-properties (point-min) (point-max)))))
+            (setq proc (lia-restart-repl (lambda (c) (setq conn2 c) (lia-repl-open c))))
+            (should (lia-test--wait (lambda () conn2)))
+            (should-not (eq conn conn2))
+            (should-not (lia-client-live-p conn))
+            (with-current-buffer lia-repl-buffer-name
+              (lia-test--eval-in-repl "survivor")
+              (let ((text (buffer-substring-no-properties (point-min) (point-max))))
+                (should (string-match-p "; restarting Lia\n; connected to Lia on " text))
+                ;; the history of the buffer is kept, the session is new: survivor is gone
+                (should (string-match-p "lia> survivor\n42\n" text))
+                  (should (string-match-p "; restarting Lia\n; connected to Lia on [^\n]*\nlia> survivor\nREPL:1:1: " text))
+                (should (string-suffix-p "lia> " text))))))
+      (lia-test--stop conn2 proc)
+      (when (get-buffer lia-repl-buffer-name)
+        (let ((kill-buffer-query-functions nil)) (kill-buffer lia-repl-buffer-name))))))
+
+(ert-deftest lia-repl/restart-refuses-a-server-it-did-not-start ()
+  (let* ((p (make-pipe-process :name "lia-test-remote" :noquery t))
+         (conn (lia-client--make-conn :process p))
+         (lia-client-current conn))
+    (unwind-protect
+        (should-error (lia-restart-repl) :type 'user-error)
+      (delete-process p))))
+
+(ert-deftest lia-repl/restart-without-a-connection-is-a-jack-in ()
+  (let ((lia-client-current nil) (called nil))
+    (cl-letf (((symbol-function 'lia-jack-in) (lambda (&optional _cb) (setq called t) 'proc)))
+      (should (eq 'proc (lia-restart-repl)))
+      (should called))))
+
 ;;; lia-repl-test.el ends here

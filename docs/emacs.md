@@ -32,6 +32,7 @@ Requirements: Emacs with `json-parse-string` (27 or later) and `lia` on the
 | `M-x lia-connect` | connects to a server that is already running; asks for host and port (default: the port in the nearest `.lia-port` file, which `lia --server` writes). |
 | `C-c C-z` | shows `*lia-repl*`; if there is no connection, does a jack-in. |
 | `C-c C-q` (in the REPL), `M-x lia-quit` | closes the connection (and the server, if it was started by jack-in). |
+| `C-c M-r` (in the REPL and in `lia-mode`), `M-x lia-restart-repl` | restarts the server that jack-in started and reconnects `*lia-repl*` to the new one: the session starts empty, the buffer keeps its scrollback and history. Without a connection it is a jack-in. A server started by hand (`lia-connect`) is not restarted: Emacs refuses, so restart it yourself and connect again. |
 
 The first start takes a few seconds, while Lia compiles. `lia-jack-in-timeout`
 (default 120) is how long Emacs waits before saying the server did not start.
