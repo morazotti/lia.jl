@@ -30,6 +30,7 @@ using Lia
     include("setf_user_edge_test.jl")
     include("types_test.jl")
     include("types_edge_test.jl")
+    include("type_alias_test.jl")
     include("defstruct_test.jl")
     include("defstruct_edge_test.jl")
     include("interop_test.jl")

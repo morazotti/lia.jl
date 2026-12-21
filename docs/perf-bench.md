@@ -105,7 +105,9 @@ The reasons given for `ponto` are read from the observed types and allocation co
 
 ### Typed vectors from `julia-type`
 
-`(setq VPf (julia-type (vector pf)))` makes `VPf` a non-constant global, so `(VPf Base:undef n)` has type `Any` to the compiler and every `(setf (aref v i) ...)` allocates. Declare the vector right after creating it:
+`(setq VPf (julia-type (vector pf)))` (or `defparameter`) makes `VPf` a non-constant global, but the compiler remembers that `VPf` is a type: `(VPf Base:undef n)` compiles to `Vector{Pf}(Base.undef, n)`, so the vector is typed and storing into it does not allocate. No `declare` is needed. With 2M elements the build takes 23 ms and 3 allocations.
+
+The alias belongs to the module and is forgotten when `VPf` is assigned anything else. A local variable with the same name takes precedence. Before this, `(VPf Base:undef n)` had type `Any` and the build took 68 ms with 4.0M allocations, unless the vector was declared right after creating it:
 
 ```lisp
 (let ((v (VPf Base:undef n)))
@@ -113,4 +115,4 @@ The reasons given for `ponto` are read from the observed types and allocation co
   ...)
 ```
 
-With 2M elements this takes the build from 68 ms and 4.0M allocations to 8 ms and 4 allocations. `(the (vector pf) ...)` does not give the same result.
+`(the (vector pf) ...)` did not give the same result.

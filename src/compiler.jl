@@ -84,6 +84,10 @@ _gensym(name) = gensym(name)
 const OP_ALIASES = Dict{Symbol,Symbol}(:(=) => :(==), Symbol("/=") => :(!=),
     :eq => :(===), :eql => :(===), :equal => :(==), :expt => :^)
 
+# Globals set to `(julia-type spec)`, per module: (module, snake name) -> the type as an Expr.
+# A call `(V ...)` of such a name compiles to a call of the type; see `_note_type_alias!`.
+const _TYPE_ALIASES = Dict{Tuple{Module,Symbol},Any}()
+
 const BOOL_FNS = Set{Symbol}([:<, :>, :<=, :>=, :(==), :(!=), :(===), :(!==), :isa, :!,
     :isempty, :isnothing, :in, :isequal, :isdefined, :haskey])
 
@@ -203,6 +207,8 @@ function _compile_list(x::Expr, env::CEnv)
             haskey(env.macros, f) && return compile_form(_expand(f, args, env), env)
             sf = get(SPECIAL, f, nothing)
             sf === nothing || return sf(args, env)
+            T = get(_TYPE_ALIASES, (env.mod, kebab_to_snake(f)), nothing)
+            T === nothing || return _call(T, args, env, f)
             startswith(String(f), "@") && return _macrocall(f, args, env)
         end
     elseif f isa QuoteNode
@@ -1002,6 +1008,17 @@ end
     QuoteNode(name)
 end
 
+# `(setq V (julia-type spec))` leaves V a non-constant global, so a call `(V ...)` has type Any to
+# Julia and every element stored in the result allocates. The alias lets `(V ...)` compile to the
+# type itself (`Vector{Pf}(Base.undef, n)`). Assigning anything else to V forgets the alias.
+function _note_type_alias!(e::CEnv, s::Symbol, val)
+    key = (e.mod, s)
+    if _islist(val) && _head(val) === Symbol("julia-type") && length(val.args) == 2
+        _TYPE_ALIASES[key] = julia_type(val.args[2])
+    else
+        delete!(_TYPE_ALIASES, key)
+    end
+end
 function _defglobal(a, e, who, always)
     _arity(who, a, 1, 3)
     n = a[1]
@@ -1009,6 +1026,7 @@ function _defglobal(a, e, who, always)
     s = kebab_to_snake(n)
     push!(e.globals, s)
     init = length(a) >= 2 ? compile_form(a[2], e) : nothing
+    always && length(a) >= 2 && !(s in e.locals) && _note_type_alias!(e, s, a[2])
     here = Expr(:macrocall, Symbol("@__MODULE__"), nothing)
     isdef = Expr(:call, _R(Base, :isdefined), here, QuoteNode(s))
     if s in e.specials
@@ -1036,6 +1054,7 @@ function _setf1(place, val, e)
     elseif place isa Symbol
         s = kebab_to_snake(place)
         _is_special(s, e) && return Expr(:(=), Expr(:ref, _special_ref(s)), v)
+        s in e.locals || _note_type_alias!(e, s, val)
         asg = Expr(:(=), s, v)
         return s in e.globals && !(s in e.locals) ? Expr(:block, Expr(:global, s), asg) : asg
     elseif _islist(place) && _head(place) isa Symbol
