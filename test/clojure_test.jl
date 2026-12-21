@@ -142,6 +142,44 @@ using Lia
         @test_throws CE ev("(defn e3 [x &optional ^fixnum (1 2)] x)")
     end
 
+    @testset "defun is an alias of defn" begin
+        env = Lia.new_env()
+        # ^T works with the CL parameter list and with a vector
+        ev("(defun u1 (^fixnum x ^double-float y) [x y])", env)
+        @test ev("(u1 1 2.0)", env) == Any[1, 2.0]
+        @test_throws MethodError ev("(u1 1.5 2.0)", env)
+        ev("(defun u2 [^fixnum x] x)", env)
+        @test ev("(u2 1)", env) === 1
+        @test_throws MethodError ev("(u2 1.5)", env)
+        # a result hint, before the list or before the name
+        ev("(defun u3 ^double-float (^fixnum n) (/ n 2.0))", env)
+        @test ev("(u3 3)", env) === 1.5
+        ev("(defun ^fixnum u4 (x) x)", env)
+        @test_throws TypeError ev("(u4 1.5)", env)
+        # &optional, &key and a docstring
+        ev("(defun u5 (x &optional ^fixnum (y 10) &key ^double-float (k 1.5)) [x y k])", env)
+        @test ev("(u5 1)", env) == Any[1, 10, 1.5]
+        @test_throws MethodError ev("(u5 1 2.5)", env)
+        ev("(defun u6 (x) \"doc\" (* x 2))", env)
+        @test ev("(u6 4)", env) === 8
+        # several arities (one vector per clause, as in defn) and recur
+        ev("(defun u7 ([x] (u7 x 10)) ([x y] (+ x y)))", env)
+        @test ev("(u7 1)", env) == 11
+        ev("(defun u8 (^fixnum n) (if (zero? n) :done (recur (dec n))))", env)
+        @test ev("(u8 3)", env) === :done
+        # (setf name) and the older forms keep working
+        ev("(defvar *cell* 0)", env)
+        ev("(defun (setf cell) (v) (setf *cell* v))", env)
+        @test ev("(progn (setf (cell) 4) *cell*)", env) == 4
+        ev("(defun u9 (x::fixnum) x)", env)
+        @test_throws MethodError ev("(u9 1.5)", env)
+        ev("(declaim (ftype (function (fixnum) double-float) u10))", env)
+        ev("(defun u10 (n) (/ n 2.0))", env)
+        @test ev("(u10 3)", env) === 1.5
+        @test_throws CE ev("(defun)")
+        @test_throws CE ev("(defun 1 (x) x)")
+    end
+
     @testset "the hint and the other forms mean the same" begin
         env = Lia.new_env()
         # parameter: ^T x, x::T, (x T) and (:: x T)

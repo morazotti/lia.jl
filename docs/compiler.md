@@ -140,7 +140,7 @@ error; `:when` in `doseq` is a `CompileError`; `(empty? {})` raises
 | `(if-not c a [b])`, `(when-not c f...)`, `(if-let [x e] a [b])`, `(when-let [x e] f...)` | as in Clojure: `x` is bound only if `e` is truthy |
 | `(match x pattern expr ... :else expr)` | pattern matching, see [match](#match) |
 | `(lambda (params) f...)` | anonymous function |
-| `(defun name (params) [doc] f...)` | defines a global function |
+| `(defun name (params) [doc] f...)` | an alias of `defn`: the same type hints, arities and `recur`, with a CL parameter list `(x &optional y)` or a vector. `(defun (setf acc) (v ...) ...)` defines a setf place |
 | `(defmacro name (params) [doc] f...)` | defines a macro (see below) |
 | `(defvar name [value])` | global; only defines if it does not exist yet |
 | `(defparameter name [value])` | global; always redefines |
@@ -261,7 +261,7 @@ unchanged.
 
 ### Type hints: ^T
 
-In `defn`, `defn-` and `defmethod` a symbol that starts with `^` is a type hint, as in Clojure. It is
+In `defn`, `defn-`, `defun` and `defmethod` a symbol that starts with `^` is a type hint, as in Clojure. It is
 read as one symbol (`^double-float`); a bare `^` is still the power operator.
 
 ```clojure

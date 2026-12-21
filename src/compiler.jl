@@ -358,7 +358,7 @@ const SPECIAL = Dict{Symbol,Function}()
 # Square brackets: `[x y]` is a Vector for the reader; in the parameter/binding position of
 # these forms (name => argument position) it stands for the list `(x y)`. In let/let* a vector
 # of non-lists is flat, `[x 1 y 2]` = `((x 1) (y 2))`.
-const BRACKET_POS = Dict("lambda" => 1, "defun" => 2, "defmacro" => 2, "defgeneric" => 2,
+const BRACKET_POS = Dict("lambda" => 1, "defmacro" => 2, "defgeneric" => 2,
                          "defmethod" => 2, "dotimes" => 1, "dolist" => 1,
                          "dotimes-1" => 1, "doindex" => 1,
                          "multiple-value-bind" => 1, "let*" => 1,
@@ -721,7 +721,10 @@ end
     "define-setf-expander is not supported; use (defsetf accessor updater) or " *
     "(defun (setf accessor) (new-value args...) ...)"))
 
-@special "defun" a e begin
+# The function definition that `defn` (and `defun`, its alias, see clojure.jl) compile to: a Julia
+# `function` with the parameter list `a[2]` (already a list) and the body `a[3:end]`. `defn` takes
+# care of the Clojure side (vectors, hints, arities, recur) and calls this with a CL form.
+function _defun_core(a, e)
     _arity("defun", a, 2, typemax(Int))
     name = a[1]
     if _islist(name) && length(name.args) == 2 && name.args[1] === :setf && name.args[2] isa Symbol

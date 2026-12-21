@@ -65,6 +65,7 @@ end
 # After `&optional` or `&key` the hint goes before the name or before the `(name default)` pair:
 # `^fixnum y` is `((:: y fixnum))` and `^fixnum (y 10)` is `((:: y fixnum) 10)`.
 function _hint_params(ll; specializers=false)
+    _islist(ll) && (ll = ll.args)
     ll isa AbstractVector || return ll
     out = Any[]
     mode = :req
@@ -123,15 +124,18 @@ function _binding_hints(bv::AbstractVector)
     end
     out, hints
 end
-# `(defun name ll body...)` whose result is checked against the hint `ret` (nothing: no check).
-# The check goes through `ftypes`, where a `declaim ftype` of the same name keeps its parameter types.
+# `(defun name ll body...)` compiled by `_defun_core`, with its result checked against the hint `ret`
+# (nothing: no check). The check goes through `ftypes`, where a `declaim ftype` of the same name
+# keeps its parameter types.
 function _defun_returning(args, e, name, ret)
-    ret === nothing && return SPECIAL[:defun](args, e)
+    ret === nothing && return _defun_core(args, e)
+    name isa Symbol ||
+        throw(CompileError("a result hint is not supported on $(print_str(name))"))
     key = kebab_to_snake(name)
     old = get(e.ftypes, key, nothing)
     e.ftypes[key] = (old === nothing ? Any[] : old[1], ret in (Symbol("*"), :t) ? nothing : julia_type(ret))
     try
-        SPECIAL[:defun](args, e)
+        _defun_core(args, e)
     finally
         old === nothing ? delete!(e.ftypes, key) : (e.ftypes[key] = old)
     end
@@ -177,6 +181,9 @@ function _defn(who, a, e)
 end
 @special "defn" a e _defn("defn", a, e)
 @special "defn-" a e _defn("defn-", a, e)
+# `defun` is an alias of `defn`: the same hints, arities and `recur`, with a CL parameter list
+# `(x &optional y)` or a vector. `(defun (setf acc) ...)` is the same too.
+@special "defun" a e _defn("defun", a, e)
 
 # The result of the `function` Expr `f` asserted to be of the hinted type `ret` (as in `defun`).
 function _check_result(f::Expr, ret, e)
