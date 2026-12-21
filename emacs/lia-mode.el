@@ -55,23 +55,118 @@
        (if (symbolp (cdr spec)) (get (cdr spec) 'lisp-indent-function) (cdr spec))))
 (put 'defn 'lisp-indent-function 2)
 
+(defface lia-type-hint-face
+  '((t :inherit font-lock-type-face :slant italic))
+  "Face of a type hint: `^fixnum', `^(or fixnum null)'."
+  :group 'lia)
+
+(defface lia-flag-face
+  '((t :inherit font-lock-preprocessor-face :weight bold))
+  "Face of a metadata flag: `^:const', `^:mutable'."
+  :group 'lia)
+
+(defun lia--in-string-or-comment-p (pos)
+  "Non-nil if POS is inside a string or a comment. Point does not move.
+`syntax-ppss' leaves point at POS, which would make a search loop on its own match."
+  (save-excursion (nth 8 (syntax-ppss pos))))
+
+(defun lia--search-code (regexp limit)
+  "Like `re-search-forward', but only for matches outside strings and comments."
+  (let (found)
+    (while (and (not found) (re-search-forward regexp limit t))
+      (unless (lia--in-string-or-comment-p (match-beginning 0))
+        (setq found t)))
+    found))
+
+(defun lia--symbol-bounds ()
+  "Bounds (BEG . END) of the symbol at point, or nil."
+  (let ((beg (point)))
+    (skip-syntax-forward "w_")
+    (and (> (point) beg) (cons beg (point)))))
+
+(defun lia--definition-name ()
+  "Bounds (BEG . END) of the name that follows the head of a definition, or nil.
+Point is just after the head. Type hints and flags before the name are
+skipped: `(def ^:const ^double-float tol 1e-12)' names `tol'. A name in a
+list, `(defstruct (p (:mutable t)) x)', is the first symbol of the list."
+  (save-excursion
+    (condition-case nil
+        (let (result)
+          (while (progn
+                   (skip-chars-forward " \t\n")
+                   (cond
+                    ((eq (char-after) ?^)       ; a hint or a flag: skip it
+                     (forward-char 1)
+                     (if (eq (char-after) ?\()
+                         (forward-sexp 1)       ; ^(or fixnum null)
+                       (skip-syntax-forward "w_"))
+                     t)
+                    ((eq (char-after) ?\()
+                     (forward-char 1)
+                     (skip-chars-forward " \t\n")
+                     (setq result (lia--symbol-bounds))
+                     nil)
+                    (t (setq result (lia--symbol-bounds))
+                       nil))))
+          result)
+      (scan-error nil))))
+
+(defun lia--definition-matcher (heads)
+  "A font-lock matcher of `(HEAD name', with HEAD one of the strings HEADS.
+Group 1 is the head, group 2 the name (absent while it is not typed yet)."
+  (let ((regexp (concat "(\\(" (regexp-opt heads) "\\)\\_>")))
+    (lambda (limit)
+      (let (found)
+        (while (and (not found) (re-search-forward regexp limit t))
+          (let ((beg (match-beginning 1)) (end (match-end 1)))
+              (unless (lia--in-string-or-comment-p beg)
+              (let ((name (lia--definition-name)))
+                (set-match-data (if name
+                                    (list beg (cdr name) beg end (car name) (cdr name))
+                                  (list beg end beg end)))
+                (goto-char (if name (cdr name) end))
+                (setq found t)))))
+        found))))
+
+(defun lia--hint-matcher (regexp)
+  "A font-lock matcher of REGEXP outside strings and comments."
+  (lambda (limit) (lia--search-code regexp limit)))
+
+(defun lia--compound-hint-matcher (limit)
+  "Font-lock matcher of a compound hint, `^(or fixnum null)': the ^ and the list."
+  (let (found)
+    (while (and (not found) (lia--search-code "\\_<\\(\\^\\)(" limit))
+      (let ((beg (match-beginning 1))
+            (end (ignore-errors (scan-sexps (1- (match-end 0)) 1))))
+        (when end
+          (set-match-data (list beg end))
+          (goto-char end)
+          (setq found t))))
+    found))
+
 (defconst lia-font-lock-keywords
-  `((,(concat "(\\(" (regexp-opt '("defn" "defgeneric" "defmethod" "defstruct"
-                                  "declaim" "defsetf" "define-setf-expander"
-                                  "defmacro" "defun" "defvar" "defparameter" "defn-" "def" "ns") t)
-              "\\)\\_>[ \t]+\\(\\(?:\\sw\\|\\s_\\)+\\)")
-     (1 font-lock-keyword-face) (2 font-lock-function-name-face))
-    (,(concat "(" (regexp-opt '("while" "using" "import-julia" "julia-type"
-                                "mapv" "multiple-value-call" "multiple-value-list"
-                                "nth-value" "with-open-file" "return" "->" "->>"
-                                "fn" "loop" "recur" "doseq" "for" "match" "if-let" "when-let"
-                                "if-not" "when-not" "in-ns" "require")
-                              t)
+  `((,(lia--definition-matcher '("defn" "defn-" "defun" "defmacro" "defmethod" "defgeneric"
+                                 "defstruct" "defsetf" "define-setf-expander"
+                                 "def" "defvar" "defparameter" "ns"))
+     (1 font-lock-keyword-face) (2 font-lock-function-name-face nil t))
+    (,(concat "(" (regexp-opt '("declaim" "while" "using" "import-julia" "julia-type"
+                                  "mapv" "multiple-value-call" "multiple-value-list"
+                                  "nth-value" "with-open-file" "return" "->" "->>"
+                                  "fn" "loop" "recur" "doseq" "for" "match" "if-let" "when-let"
+                                  "if-not" "when-not" "in-ns" "require")
+                                t)
               "\\_>")
      1 font-lock-keyword-face)
     ("\\\\[[:alpha:]][[:alnum:]_^]*" 0 font-lock-constant-face)
     ("\\_<\\(?:true\\|false\\|nil\\)\\_>" 0 font-lock-constant-face))
   "Realces extras do Lia, sobre os de `lisp-mode'.")
+
+(defconst lia-hint-font-lock-keywords
+  `((,(lia--hint-matcher "\\_<\\(\\^:[[:alnum:]_*?!-]+\\)") 1 'lia-flag-face t)
+    (,(lia--hint-matcher "\\_<\\(\\^[[:alpha:]*][^][(){}\";[:space:]]*\\)") 1 'lia-type-hint-face t)
+    (lia--compound-hint-matcher 0 'lia-type-hint-face t))
+  "Realces dos type hints (`^fixnum') e flags (`^:const').
+São aplicados depois dos de `lisp-mode', que pinta o `^' de `[^' como negação.")
 
 ;;;; Evaluation (through the client of lia --server)
 
@@ -269,6 +364,8 @@ result goes."
   (setq-local comment-start ";")
   (setq-local lisp-indent-function #'lisp-indent-function)
   (font-lock-add-keywords nil lia-font-lock-keywords)
+  ;; appended: they must run after lisp-mode's keywords to override the face of `^'
+  (font-lock-add-keywords nil lia-hint-font-lock-keywords 'append)
   (lia-complete-setup)
   (lia-nav-setup))
 

@@ -38,6 +38,22 @@ The first start takes a few seconds, while Lia compiles. `lia-jack-in-timeout`
 (default 120) is how long Emacs waits before saying the server did not start.
 Evaluating from a source buffer without a connection also starts one.
 
+## Highlighting
+
+`lia-mode` colors the definition forms (`def`, `defn`, `defun`, `defmethod`, `defstruct`, ...) and the
+name they define, also when type hints or flags come before the name:
+`(def ^:const ^double-float tol 1e-12)` names `tol`.
+
+| what | face | inherits from |
+|---|---|---|
+| type hint: `^fixnum`, `^(or fixnum null)`, `^(eql :red)` | `lia-type-hint-face` | `font-lock-type-face`, italic |
+| metadata flag: `^:const`, `^:mutable` | `lia-flag-face` | `font-lock-preprocessor-face`, bold |
+
+A compound hint is colored as one piece, from the `^` to the closing paren. A bare `^` that is not
+followed by a list is the power operator and keeps its normal color. Hints and flags inside strings
+and comments are left alone. Both faces are customizable (`M-x customize-group RET lia`), for
+example to color only the hint and not the flag.
+
 ## Evaluating
 
 In a `lia-mode` buffer:

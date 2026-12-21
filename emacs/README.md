@@ -10,7 +10,9 @@ Full documentation: [docs/emacs.md](../docs/emacs.md).
 ```
 
 - Font-lock, indentation (`defn`, `defmethod`, `defgeneric`, `defstruct`, `declaim`, ...)
-  and `[..]` as balanced brackets.
+  and `[..]` as balanced brackets. Type hints (`^fixnum`) and flags (`^:const`, `^:mutable`) have
+  their own faces, `lia-type-hint-face` and `lia-flag-face`, and the name of a definition is
+  colored after them: `(def ^:const ^double-float tol 1e-12)` names `tol`.
 - Evaluation through the client of `lia --server` (`lia-repl.el`, `lia-client.el`):
   `C-c C-z` shows `*lia-repl*` (starting the server if needed), `C-x C-e`, `C-M-x`,
   `C-c C-r`, `C-c C-b`, `C-c C-l` (`load-file`) send code to it; `C-c C-j` runs `lia compile`;

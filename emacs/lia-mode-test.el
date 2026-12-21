@@ -30,6 +30,61 @@
     (font-lock-ensure)
     (should (eq (get-text-property 8 'face) 'font-lock-function-name-face))))
 
+(defun lia-test--face-of (token)
+  "The face of the first TOKEN in the buffer (a list of faces is flattened to its first)."
+  (goto-char (point-min))
+  (search-forward token)
+  (let ((face (get-text-property (match-beginning 0) 'face)))
+    (if (consp face) (car face) face)))
+
+(ert-deftest lia-mode/font-lock-type-hints ()
+  (lia-test--with "(defn half ^double-float [^fixnum n] (^ n 2))\n(defn f [^(or fixnum null) x] x)"
+    (font-lock-ensure)
+    (should (eq (lia-test--face-of "half") 'font-lock-function-name-face))
+    (should (eq (lia-test--face-of "^double-float") 'lia-type-hint-face))
+    ;; the ^ of [^fixnum is part of the hint, not lisp-mode's negation char
+    (should (eq (lia-test--face-of "^fixnum") 'lia-type-hint-face))
+    (should (eq (lia-test--face-of "fixnum n") 'lia-type-hint-face))
+    ;; a compound hint is one piece, up to the closing paren
+    (should (eq (lia-test--face-of "^(or fixnum null)") 'lia-type-hint-face))
+    (should (eq (lia-test--face-of "null)") 'lia-type-hint-face))
+    ;; a bare ^ is the power operator: not a hint
+    (should-not (eq (lia-test--face-of "(^ n") 'lia-type-hint-face))
+    (should-not (lia-test--face-of " x] x)"))))
+
+(ert-deftest lia-mode/font-lock-flags ()
+  (lia-test--with "(def ^:const ^double-float tol 1e-12)\n(defstruct ^:mutable p ^:const id name)"
+    (font-lock-ensure)
+    (should (eq (lia-test--face-of "^:const") 'lia-flag-face))
+    (should (eq (lia-test--face-of "^double-float") 'lia-type-hint-face))
+    (should (eq (lia-test--face-of "^:mutable") 'lia-flag-face))
+    ;; the struct name, then the flag of a slot: `p ^:const'
+    (goto-char (point-min))
+    (search-forward "p ^:const")
+    (should (eq (get-text-property (match-beginning 0) 'face) 'font-lock-function-name-face))
+    (should (eq (get-text-property (+ (match-beginning 0) 2) 'face) 'lia-flag-face))))
+
+(ert-deftest lia-mode/font-lock-name-after-hints ()
+  ;; the name is found after any number of flags and hints
+  (lia-test--with "(def ^:const ^double-float tol 1e-12)\n(defn ^double-float half [n] n)\n(defmethod area ^double-float [^circle s] 1)\n(defstruct (q (:mutable t)) x)"
+    (font-lock-ensure)
+    (dolist (name '("tol" "half" "area" "q ("))
+      (should (eq (lia-test--face-of name) 'font-lock-function-name-face)))
+    (should (eq (lia-test--face-of "^circle") 'lia-type-hint-face))))
+
+(ert-deftest lia-mode/font-lock-hints-skip-strings-and-comments ()
+  (lia-test--with "; (def ^:const x 1)\n\"^fixnum (defn y)\""
+    (font-lock-ensure)
+    (should (eq (lia-test--face-of "^:const") 'font-lock-comment-face))
+    (should (eq (lia-test--face-of "^fixnum") 'font-lock-string-face))))
+
+(ert-deftest lia-mode/font-lock-unfinished-definitions ()
+  ;; no name typed yet: only the head is colored, and nothing loops
+  (dolist (text '("(defn" "(def " "(defstruct ^:mutable" "(defn ^" "(def ^(or"))
+    (lia-test--with text
+      (font-lock-ensure)
+      (should (eq (lia-test--face-of "def") 'font-lock-keyword-face)))))
+
 (ert-deftest lia-mode/latexsub ()
   (skip-unless (featurep 'julia-mode-latexsubs))
   (lia-test--with "(f \\alpha"
