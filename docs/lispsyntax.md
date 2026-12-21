@@ -61,7 +61,8 @@ The differences below are the ones LispSyntax.jl lists under "Notable Difference
 ## Data
 
 Both use Julia's own values: a vector `[1 2 3]` is a Julia `Vector`, and calling a Julia function
-needs no conversion. In Lia a quoted list is a vector and `{:k 1}` is a `Dict` ([reader.md](reader.md)).
+needs no conversion. In Lia a list `(f a b)` is an `Expr(:list, ...)`, so a quoted list is that `Expr` and
+not a vector, and `{:k 1}` is a `Dict` ([reader.md](reader.md)).
 
 ## Performance
 
