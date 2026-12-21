@@ -2,6 +2,7 @@
 #   J    plain typed Julia
 #   L-id idiomatic Common Lisp style Lia (no declare, Vector{Any}, struct :type real)
 #   L-opt optimized Lia (declare, typed vector, struct :type T, T accumulator)
+#   L-id+narrow  L-id with (narrow v) applied to the Vector{Any}: informational, not gated
 # Usage: julia --project=. bench/perf_bench.jl [N=5000000] [REPS=5] [--gate]
 #   (or the env vars PERF_N, PERF_REPS, PERF_GATE=1; targets: PERF_TARGET_OPT, PERF_TARGET_ID)
 #   --gate exits with status 1 if any case is over its target.
@@ -120,34 +121,39 @@ cases = ["ponto-Int" => (n -> build_j(Int, n), soma_j, "ponto_int"),
          "hash-table" => (build_hash_j, soma_hash_j, "hash"),
          "strings" => (build_strings_j, soma_strings_j, "strings")]
 
-rows = []  # (case, op, J, L-id, L-opt) as (time, allocs)
+rows = []  # (case, op, J, L-id, L-opt, L-id+narrow) as (time, allocs); the last is `nothing` when not measured
+narrow = getfield(env.mod, :narrow)   # Lia's (narrow x): types a Vector{Any} or Dict{Any,Any}
 for (name, (bj, sj, stem)) in cases
+    # construir of L-id+narrow includes the narrow call; somar runs on the already narrowed vector
     build = Dict("J" => () -> bj(N),
                  "L-id" => () -> lia("build_$(stem)_id")(N),
-                 "L-opt" => () -> lia("build_$(stem)_opt")(N))
+                 "L-opt" => () -> lia("build_$(stem)_opt")(N),
+                 "L-id+narrow" => () -> narrow(lia("build_$(stem)_id")(N)))
     vecs = Dict(k => f() for (k, f) in build)
     sums = Dict("J" => () -> sj(vecs["J"]),
                 "L-id" => () -> lia("soma_$(stem)_id")(vecs["L-id"]),
-                "L-opt" => () -> lia("soma_$(stem)_opt")(vecs["L-opt"]))
+                "L-opt" => () -> lia("soma_$(stem)_opt")(vecs["L-opt"]),
+                "L-id+narrow" => () -> lia("soma_$(stem)_id")(vecs["L-id+narrow"]))
     ref = sums["J"]()
     for (k, f) in sums
         f() == ref || error("$name soma $k: result $(f()) differs from Julia's $ref")
     end
     for (op, fs) in (("construir", build), ("somar", sums))
-        push!(rows, (name, op, measure(fs["J"]), measure(fs["L-id"]), measure(fs["L-opt"])))
+        push!(rows, (name, op, measure(fs["J"]), measure(fs["L-id"]), measure(fs["L-opt"]), measure(fs["L-id+narrow"])))
     end
     vecs = nothing; GC.gc()
 end
 
-# ---- numeric cases: (name, op, J thunk, L-id thunk, L-opt thunk); results checked against J
+# ---- numeric cases: (name, op, J thunk, L-id thunk, L-opt thunk[, L-id+narrow thunk]); results checked against J
 same(a, b) = a == b || (a isa AbstractArray && b isa AbstractArray && a ≈ b)
-function numeric_case!(name, op, j, lid, lopt)
+function numeric_case!(name, op, j, lid, lopt, lnar=nothing)
     ref = j()
-    for (k, f) in ("L-id" => lid, "L-opt" => lopt)
+    for (k, f) in ("L-id" => lid, "L-opt" => lopt, "L-id+narrow" => lnar)
+        f === nothing && continue
         r = f()
         same(r, ref) || error("$name $k: result differs from Julia's")
     end
-    push!(rows, (name, op, measure(j), measure(lid), measure(lopt)))
+    push!(rows, (name, op, measure(j), measure(lid), measure(lopt), lnar === nothing ? nothing : measure(lnar)))
 end
 
 for k in ("dotimes", "loop")
@@ -160,8 +166,10 @@ numeric_case!("fib", "n=$FIB", () -> fib_j(FIB), () -> lia("fib_id")(FIB), () ->
 
 let v = rand(N)
     vany = Vector{Any}(v)
+    vnar = narrow(vany)
     numeric_case!("soma-aref", "N=$N", () -> soma_aref_j(v),
-                  () -> lia("soma_aref_id")(vany), () -> lia("soma_aref_opt")(v))
+                  () -> lia("soma_aref_id")(vany), () -> lia("soma_aref_opt")(v),
+                  () -> lia("soma_aref_id")(vnar))
 end
 let a = rand(MM, MM), b = rand(MM, MM)
     numeric_case!("matmul", "n=$MM", () -> matmul_j(a, b, MM),
@@ -171,8 +179,8 @@ end
 # ---- table ------------------------------------------------------------------
 fmt_t(t) = t >= 1 ? string(round(t; digits=2), " s") : string(round(t * 1e3; digits=1), " ms")
 fmt_a(a) = a >= 1e6 ? string(round(a / 1e6; digits=1), "M") : a >= 1e3 ? string(round(a / 1e3; digits=1), "k") : string(a)
-cell(m) = string(fmt_t(m.time), " / ", fmt_a(m.allocs))
-ratio(a, j) = string(round(a.time / j.time; digits=2), "x")
+cell(m) = m === nothing ? "-" : string(fmt_t(m.time), " / ", fmt_a(m.allocs))
+ratio(a, j) = a === nothing ? "-" : string(round(a.time / j.time; digits=2), "x")
 
 println("N = $N (ponto/despacho/hash/strings/laco/soma-aref), fib $FIB, matmul $MM; min of $REPS reps; cells: time / allocations; ratio = Lia time / Julia time")
 println("targets: L-opt/J <= $TARGET_OPT, L-id/J <= $TARGET_ID")
@@ -187,14 +195,16 @@ function status(li, lo, j)
     isempty(bad) ? "ok" : "over: " * join(bad, ", ")
 end
 
-header = ["case", "op", "J", "L-id", "L-opt", "L-id/J", "L-opt/J", "target"]
-table = [[c, op, cell(j), cell(li), cell(lo), ratio(li, j), ratio(lo, j), status(li, lo, j)] for (c, op, j, li, lo) in rows]
+header = ["case", "op", "J", "L-id", "L-opt", "L-id+narrow", "L-id/J", "L-opt/J", "L-id+narrow/J", "target"]
+table = [[c, op, cell(j), cell(li), cell(lo), cell(ln), ratio(li, j), ratio(lo, j), ratio(ln, j), status(li, lo, j)]
+         for (c, op, j, li, lo, ln) in rows]
 widths = [maximum(length, getindex.(vcat([header], table), i)) for i in 1:length(header)]
 for r in vcat([header], table)
     println(join((rpad(s, w) for (s, w) in zip(r, widths)), "  "))
 end
 
-failing = [(c, op) for (c, op, j, li, lo) in rows if over_id(li, j) || over_opt(lo, j)]
+# L-id+narrow is informational: only L-id and L-opt count for the gate.
+failing = [(c, op) for (c, op, j, li, lo, ln) in rows if over_id(li, j) || over_opt(lo, j)]
 println()
 if isempty(failing)
     println("all $(length(rows)) cases are within the targets")
