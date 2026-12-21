@@ -106,6 +106,42 @@ using Lia
         @test ev("(let [a 2] (^ a 3))", env) == 8
     end
 
+    @testset "type hints after &optional, &key and &rest" begin
+        env = Lia.new_env()
+        # ^T before the name, and before the (name default) pair
+        ev("(defn o1 [x &optional ^fixnum (y 10)] (+ x y))", env)
+        @test ev("(o1 1)", env) === 11
+        @test ev("(o1 1 2)", env) === 3
+        @test_throws MethodError ev("(o1 1 2.5)", env)
+        ev("(defn o2 [x &optional ^fixnum y] (if y (+ x y) x))", env)
+        @test ev("(o2 1)", env) === 1
+        @test ev("(o2 1 2)", env) === 3
+        @test_throws MethodError ev("(o2 1 2.5)", env)
+        ev("(defn k1 [x &key ^fixnum (k 5)] (+ x k))", env)
+        @test ev("(k1 1)", env) === 6
+        @test ev("(k1 1 :k 2)", env) === 3
+        @test_throws TypeError ev("(k1 1 :k 2.5)", env)   # Julia: a keyword of the wrong type is a TypeError
+        # a compound type, the same in fn and with a result hint
+        ev("(defn o3 [x &optional ^(or fixnum null) (y nil)] y)", env)
+        @test ev("(o3 1)", env) === nothing
+        @test ev("(o3 1 4)", env) === 4
+        @test ev("((fn [x &optional ^fixnum (y 1)] (+ x y)) 1)", env) === 2
+        ev("(defn o4 ^fixnum [^fixnum x &optional ^fixnum (y 10)] (+ x y))", env)
+        @test ev("(o4 1)", env) === 11
+        @test_throws TypeError ev("((fn ^fixnum [&optional ^double-float (y 1.5)] y))", env)
+        # the same as x::T inside the pair
+        ev("(defn o5 [x &optional (y::fixnum 10)] (+ x y))", env)
+        @test ev("(o5 1)", env) === ev("(o1 1)", env)
+        # &rest takes a hint on its name too: it types each of the extra arguments
+        ev("(defn r1 [x & ^fixnum xs] (length xs))", env)
+        @test ev("(r1 1 2 3)", env) == 2
+        @test_throws MethodError ev("(r1 1 2 3.5)", env)
+        # errors: a hint with nothing to type, or on something that is not a name
+        @test_throws CE ev("(defn e1 [x &optional ^fixnum] x)")
+        @test_throws CE ev("(defn e2 [x &optional ^fixnum 5] x)")
+        @test_throws CE ev("(defn e3 [x &optional ^fixnum (1 2)] x)")
+    end
+
     @testset "the hint and the other forms mean the same" begin
         env = Lia.new_env()
         # parameter: ^T x, x::T, (x T) and (:: x T)

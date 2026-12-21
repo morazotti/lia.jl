@@ -61,22 +61,36 @@ end
 
 # [^double-float x y] -> [(:: x double-float) y]: an annotation `x::T`.
 # With `specializers`, the required parameters become the pair `(x T)` instead, which is how
-# defmethod writes a dispatch specializer (`^(eql :red) x` is `(x (eql :red))`); after
-# `&optional`/`&rest`/`&key` it stays `(:: x T)`.
+# defmethod writes a dispatch specializer (`^(eql :red) x` is `(x (eql :red))`).
+# After `&optional` or `&key` the hint goes before the name or before the `(name default)` pair:
+# `^fixnum y` is `((:: y fixnum))` and `^fixnum (y 10)` is `((:: y fixnum) 10)`.
 function _hint_params(ll; specializers=false)
     ll isa AbstractVector || return ll
     out = Any[]
-    required = true
+    mode = :req
     i = 1
     while i <= length(ll)
         p = ll[i]
-        p isa Symbol && startswith(String(p), "&") && (required = false)
+        if p isa Symbol && startswith(String(p), "&")
+            mode = p === Symbol("&optional") ? :opt : p === Symbol("&key") ? :key :
+                   p === Symbol("&rest") || p === Symbol("&") ? :rest : mode
+        end
         h = _hint_at(ll, i)
         if h !== nothing
             T, j = h[1], i + h[2]
-            j <= length(ll) && ll[j] isa Symbol && _hint_at(ll, j) === nothing ||
-                throw(CompileError("type hint $(print_str(p)) must be followed by a parameter name"))
-            push!(out, specializers && required ? Expr(:list, ll[j], T) : Expr(:list, :(::), ll[j], T))
+            bad() = CompileError("type hint $(print_str(p)) must be followed by a parameter name")
+            j <= length(ll) && _hint_at(ll, j) === nothing || throw(bad())
+            target = ll[j]
+            if mode in (:opt, :key)
+                name, init = target isa Symbol ? (target, ()) :
+                    (_islist(target) && length(target.args) in (1, 2) && target.args[1] isa Symbol) ?
+                        (target.args[1], target.args[2:end]) : throw(bad())
+                push!(out, Expr(:list, Expr(:list, :(::), name, T), init...))
+            else
+                target isa Symbol || throw(bad())
+                push!(out, specializers && mode === :req ? Expr(:list, target, T) :
+                                                           Expr(:list, :(::), target, T))
+            end
             i = j + 1
         else
             push!(out, p)

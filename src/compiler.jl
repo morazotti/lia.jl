@@ -319,7 +319,11 @@ function _lambda_list(ll, env, decls=Dict{Symbol,Any}())
                 throw(CompileError("invalid $(mode) parameter: $(print_str(p))"))
             e, n = _param(sym, env, decls)
             push!(names, n)
-            kw = Expr(:kw, e, compile_form(init, env))
+            default = compile_form(init, env)
+            # a typed parameter with no default is `nothing` when omitted, so its type admits Nothing
+            default === nothing && e isa Expr && e.head === :(::) &&
+                (e = Expr(:(::), e.args[1], Expr(:curly, :Union, e.args[2], :Nothing)))
+            kw = Expr(:kw, e, default)
             push!(mode === :opt ? params : kws, kw)
         end
     end

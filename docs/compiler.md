@@ -191,9 +191,10 @@ shared variable.
   `defn-` and `fn`: `(defn dot [(x (vector double-float)) (y (vector double-float))] ...)`.
   `T` can be any type specifier, including `defstruct` names. As in `defmethod`
   the pair is `(name type)`, but here it is a type annotation (a Julia `::T`
-  in the signature), not a user-chosen dispatch specializer. After `&optional`
-  and `&key`, `(name default)` keeps its meaning; to type those, write
-  `(x::T default)`.
+    in the signature), not a user-chosen dispatch specializer. After `&optional`
+    and `&key`, `(name default)` keeps its meaning; to type those, write
+    `(x::T default)`, or use the hint: `^T x` or `^T (x default)`, see
+    [Type hints](#type-hints-t).
 - A repeated parameter name or a misplaced `&rest` is a `CompileError`.
 
 ### Keyword arguments in calls
@@ -288,6 +289,10 @@ read as one symbol (`^double-float`); a bare `^` is still the power operator.
 - A compound type is written with a bare `^` before the list: `^(vector double-float) v`,
   `^(or fixnum null)`. A bare `^` followed by anything else is still the power operator.
 - A `declaim ftype` for the same name keeps its parameter types; the hint sets the result.
+- After `&optional` and `&key` the hint goes before the name or before the `(name default)` pair:
+  `(defn f [x &optional ^fixnum (y 10) &key ^double-float (k 1.5)] ...)`. An optional typed
+  parameter with no default is `nil` when omitted, so its type admits `Nothing`. After `&rest`
+  the hint types each extra argument (`& ^fixnum xs`).
 - `(declaim (optimize (safety 0)))` turns the result check off, as for `ftype`.
 
 The hint is the canonical way to write a type, and the other forms stay accepted:
