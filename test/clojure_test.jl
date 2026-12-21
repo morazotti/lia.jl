@@ -49,8 +49,15 @@ using Lia
         @test ev("(ar 1)", env) == 11
         ev("(defn count-down ^fixnum [^fixnum n] (if (zero? n) 0 (recur (dec n))))", env)
         @test ev("(count-down 5)", env) === 0
-        # fn takes hints on parameters; the power operator is still ^
+        # fn takes hints on parameters and a result hint; the power operator is still ^
         @test ev("((fn [^fixnum x] (* x 2)) 4)", env) == 8
+        @test ev("((fn ^fixnum [x] (* x 2)) 4)", env) === 8
+        @test_throws TypeError ev("((fn ^fixnum [x] (* x 2.5)) 4)", env)
+        @test ev("((fn ^double-float [^fixnum x] (/ x 2.0)) 3)", env) === 1.5
+        @test ev("((fn ^fixnum fact [n] (if (<= n 1) 1 (* n (fact (- n 1))))) 5)", env) === 120
+        @test ev("((fn fact ^fixnum [n] (if (<= n 1) 1 (* n (fact (- n 1))))) 5)", env) === 120
+        @test_throws TypeError ev("((fn ^string fact [n] n) 1)", env)
+        @test ev("((fn ^t [x] x) 1)", env) == 1
         @test ev("(^ 2 3)", env) == 8
         # a declaim ftype of the same name keeps its parameter types
         ev("(declaim (ftype (function (fixnum) t) tf))", env)
@@ -58,7 +65,75 @@ using Lia
         @test_throws MethodError ev("(tf 1.5)", env)
         # errors
         @test_throws CE ev("(defn e1 [^fixnum] 1)")
-        @test_throws CE ev("(fn ^fixnum [x] x)")
+        @test_throws CE ev("(fn ^fixnum)")
+    end
+
+    @testset "type hints on let, let* and loop bindings" begin
+        env = Lia.new_env()
+        # ^T before a name types the local: the init is converted on assignment
+        @test ev("(let [^double-float s 0] s)", env) === 0.0
+        @test ev("(let* [^double-float s 0 n 2] [s n])", env) == Any[0.0, 2]
+        @test ev("(let [^fixnum a 1 ^double-float b 2] [a b])", env) == Any[1, 2.0]
+        # an accumulator that starts as an Int stays a Float64 through the loop
+        @test ev("(loop [^double-float s 0 i 0] (if (< i 3) (recur (+ s 1) (inc i)) s))", env) === 3.0
+        @test ev("(loop [i 0 ^double-float s 0] (if (< i 3) (recur (inc i) (+ s 1)) s))", env) === 3.0
+        # the hint only reaches its own binding
+        @test ev("(let [^double-float s 0 n 1] (+ n 1))", env) === 2
+        # the same names, without a hint, are unchanged
+        @test ev("(let [s 0 n 1] (+ s n))", env) === 1
+        # a hint inside the body still sees later bindings
+        @test ev("(let [^double-float a 1 b (+ a 1)] b)", env) === 2.0
+        @test_throws CE ev("(let [^fixnum] 1)")
+        @test_throws CE ev("(let [x ^fixnum 1] x)")
+        @test_throws CE ev("(loop [^fixnum] 1)")
+    end
+
+    @testset "compound type hints: ^(vector double-float)" begin
+        env = Lia.new_env()
+        ev("(defn len [^(vector double-float) v] (length v))", env)
+        @test ev("(len [1.0 2.0])", env) == 2
+        @test_throws MethodError ev("(len [1 2])", env)
+        ev("(defn maybe ^(or fixnum null) [x] x)", env)
+        @test ev("(maybe nil)", env) === nothing
+        @test ev("(maybe 3)", env) === 3
+        @test_throws TypeError ev("(maybe 1.5)", env)
+        ev("(defn ^(or fixnum null) maybe2 [x] x)", env)
+        @test ev("(maybe2 3)", env) === 3
+        @test ev("((fn ^(vector double-float) [^fixnum n] (zeros n)) 2)", env) == [0.0, 0.0]
+        @test ev("(let [^(vector double-float) v [1.0 2.0]] (length v))", env) == 2
+        @test ev("(loop [^(vector double-float) v [1.0] i 0] (if (< i 2) (recur (push! v 2.0) (inc i)) (length v)))", env) == 3
+        # a bare ^ that is not followed by a list is still the power operator
+        @test ev("(let [a 2] (^ a 3))", env) == 8
+    end
+
+    @testset "the hint and the other forms mean the same" begin
+        env = Lia.new_env()
+        # parameter: ^T x, x::T, (x T) and (:: x T)
+        for (name, params) in [("p1", "[^fixnum x]"), ("p2", "[x::fixnum]"), ("p3", "[(x fixnum)]"), ("p4", "[(:: x fixnum)]")]
+            ev("(defn $name $params (* x 2))", env)
+            @test ev("($name 4)", env) === 8
+            @test_throws MethodError ev("($name 1.5)", env)
+        end
+        # result: ^R, declaim ftype and the
+        ev("(defn r1 ^fixnum [x] x)", env)
+        ev("(declaim (ftype (function (t) fixnum) r2))", env)
+        ev("(defun r2 (x) x)", env)
+        ev("(defn r3 [x] (the fixnum x))", env)
+        for r in ("r1", "r2", "r3")
+            @test ev("($r 3)", env) === 3
+            @test_throws TypeError ev("($r 1.5)", env)
+        end
+        # local: ^T x and declare
+        @test ev("(let [^double-float s 0] s)", env) === ev("(let [s 0] (declare (type double-float s)) s)", env)
+        # defmethod: ^T x and the list form
+        ev("(defmethod m1 [^string x] :s)", env)
+        ev("(defmethod m1 ((x fixnum)) :i)", env)
+        ev("(defmethod m2 ((x string)) :s)", env)
+        ev("(defmethod m2 [^fixnum x] :i)", env)
+        for m in ("m1", "m2")
+            @test ev("($m \"a\")", env) == :s
+            @test ev("($m 1)", env) == :i
+        end
     end
 
     @testset "let is sequential" begin

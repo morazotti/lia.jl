@@ -1,7 +1,7 @@
 # Types, dispatch and structs
 
-A guide to typing and dispatch in Lia: Common Lisp type specifiers on top of
-Julia's types, `declare`/`the`/`declaim`, `defmethod` with `eql`, and `defstruct`.
+A guide to typing and dispatch in Lia: Clojure-style type hints (`^T`) on top of
+Julia's types, with `declare`/`the`/`declaim`, `defmethod` with `eql`, and `defstruct`.
 The reference for each form is in [compiler.md](compiler.md); this page puts them
 together. Every example runs as written (`bin/lia file.lisp` or in the REPL).
 
@@ -25,6 +25,47 @@ Type specifiers are written as in Common Lisp and translated to Julia types.
 The full table is in [compiler.md](compiler.md#types). Julia type names pass
 through (`Int`, `Mod:Type`, `(Vector Float64)`). An unknown specifier prints a
 warning and becomes `Any`.
+
+## Type hints: ^T
+
+A type is written with a hint, as in Clojure: `^T` before the thing it types. The same
+hint works in `defn`, `fn`, `defmethod`, `let` and `loop`.
+
+```clojure
+(defn half ^double-float [^fixnum n] (/ n 2.0))   ; result and parameter
+(half 3)    ;=> 1.5
+
+(loop [^double-float s 0 i 0]                     ; a local
+  (if (< i 3) (recur (+ s 1) (inc i)) s))         ;=> 3.0
+
+(defstruct circle r)
+(defmethod area ^double-float [^circle s] (* 3.0 (circle-r s) (circle-r s)))  ; dispatch on a type
+(area (make-circle :r 2.0))                        ;=> 12.0
+
+(defmethod color [^(eql :red) x] "ff0000")          ; dispatch on a value
+(defmethod color [x] "unknown")
+(color :red)                                       ;=> "ff0000"
+```
+
+- `^T` before a parameter or a binding name types it.
+- `^R` before the parameter vector (or the name) is the result type: a `TypeError` if the body
+  gives another type.
+- A compound type is written with a bare `^` before the list: `^(vector double-float) v`,
+  `^(or fixnum null)`, `^(eql :red) x`.
+- In `defmethod`, `^T x` is also the specializer Julia dispatches on.
+
+The other forms below stay accepted and mean the same:
+
+| What | Hint | Equivalent forms |
+|------|------|------------------|
+| Parameter | `^T x` | `x::T` (the Julia way), `(x T)`, `(:: x T)` |
+| Result | `^R` before the vector | `(declaim (ftype (function (A) R) f))`, `(the R form)` |
+| Local (`let`, `loop`) | `^T x` before the name | `(declare (type T x))` |
+| `defmethod` specializer | `^T x` | `((x T))` |
+| `defmethod` on a value | `^(eql v) x` | `((x (eql v)))` |
+
+`x::T` stays for code that is close to Julia. In `defn`, `defun` and `fn`, `(x T)` is the
+same annotation; in `defmethod` the pair `(x T)` is the specializer.
 
 ## declare, the and declaim
 
@@ -87,6 +128,14 @@ parameters.
 (area 2.5)                    ;=> 2.5
 ```
 
+In the Clojure style, `^T x` in the parameter vector is the specializer and `^R` before the
+vector is the result type (a `TypeError` if the body gives another type):
+
+```clojure
+(defmethod area ^double-float [^circle s] (* 3.0 (circle-r s) (circle-r s)))
+(defmethod area ^double-float [^square s] (* 1.0 (square-side s) (square-side s)))
+```
+
 A specializer is any type from the table: a native Julia type (`real`, `string`),
 `nil`/`null` for `Nothing`, `t` for `Any`, or the name of a `defstruct`. Calling
 with no matching method raises a `MethodError` that names the function and the
@@ -103,6 +152,14 @@ argument types. `defgeneric` is optional. `call-next-method`, method qualifiers
 (color :red)   ;=> "ff0000"
 (color 1)      ;=> "one"
 (color 1.0)    ;=> "unknown"
+```
+
+In the Clojure style the specializer is `^(eql v) x`, like any compound hint:
+
+```clojure
+(defmethod color [^(eql :red) x] "ff0000")
+(defmethod color [^(eql 1) x] "one")
+(defmethod color [x] "unknown")
 ```
 
 Always add a general method (here `(x)`, i.e. `t`) as the fallback; without it a
@@ -149,8 +206,10 @@ Declarations help by fixing the types of locals, returns and fields.
   `:from-end` and a single pair; an initial value of another type than the
   element type gives a small `Union`.
 - Type parameters with `x::T` or the pair `(x T)`: `(defn dot [(x (vector double-float)) ...] ...)`.
-- Declare accumulators (`(declare (type double-float s))`) so that `s` does not
-  start as an `Int` and become a `Float64`, which makes it a `Union`.
+- Declare accumulators (`^double-float s` in the `let` or `loop` vector, or
+  `(declare (type double-float s))`) so that `s` does not start as an `Int` and become a
+  `Float64`, which makes it a `Union`:
+  `(loop [^double-float s 0 i 0] (if (< i 3) (recur (+ s 1) (inc i)) s))`.
 - Use `(declaim (optimize (safety 0)))` only after the code is correct: it
   removes the `the` and return checks, not the `::T` on parameters.
 - Check a function with Julia's tools: `@code_warntype dot(...)` or

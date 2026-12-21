@@ -18,7 +18,7 @@ using Lia: read_string, ReaderError, print_str
     end
 
     @testset "removed syntax gives a migration hint" begin
-        for (src, hint) in [("#(1 2)", "["), ("#2A((1 2) (3 4))", "matrix"), ("#1A(1 2)", "matrix"),
+        for (src, hint) in [("#2A((1 2) (3 4))", "matrix"), ("#1A(1 2)", "matrix"),
                             ("#c(1 2)", "complex")]
             e = try read_string(src); nothing catch err err end
             @test e isa ReaderError

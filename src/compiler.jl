@@ -368,17 +368,22 @@ function _bracket_list(x::AbstractVector, flat::Bool, who)
     Expr(:list, x...)
 end
 
-function _norm_brackets_let(a)
+# A `^T` hint before a binding name, `[^double-float s 0.0 n 1]`, is the declaration
+# `(declare (type double-float s))` put at the start of the body; the vector keeps the names and values.
+function _norm_brackets_let(a, who="let")
     a = copy(a)
-    a[1] = _bracket_list(a[1], true, "let")
-    a
+    bv, hints = _binding_hints(a[1])
+    a[1] = _bracket_list(bv, true, who)
+    isempty(hints) && return a
+    Any[a[1], Expr(:list, :declare, (Expr(:list, :type, T, n) for (n, T) in hints)...), a[2:end]...]
 end
 
 function _norm_brackets(name, a)
     pos = BRACKET_POS[name]
     (pos <= length(a) && a[pos] isa AbstractVector) || return a
+    name == "let*" && return _norm_brackets_let(a, name)
     a = copy(a)
-    a[pos] = _bracket_list(a[pos], name in ("let", "let*"), name)
+    a[pos] = _bracket_list(a[pos], false, name)
     a
 end
 
@@ -787,9 +792,30 @@ _qualified_name(x) = x isa Expr && x.head === :. && length(x.args) == 2 && x.arg
     Expr(:block, Expr(:function, kebab_to_snake(name)), QuoteNode(name))
 end
 
+# (defmethod [^R] name [^R] [^T x ...] body...): the Clojure type hints. `^R` (before the name or
+# the parameter vector) is the result type; `^T x` in the vector is the specializer `(x T)`.
+# Returns the arguments in the Common Lisp form, with the hints out, and R (or nothing).
+function _method_hints(a)
+    ret, a = _split_hint(a)
+    _arity("defmethod", a, 2, typemax(Int))
+    t, after = _split_hint(a[2:end])
+    if t !== nothing
+        ret, a = t, Any[a[1]; after]
+        _arity("defmethod", a, 2, typemax(Int))
+    end
+    # the bracket vector is already a list here (BRACKET_POS); a CL list of pairs has no hints
+    ll = a[2]
+    items = ll isa AbstractVector ? ll :
+            (_islist(ll) && any(x -> _is_hint(x) || x === :^, ll.args) ? ll.args : nothing)
+    if items !== nothing
+        a = Any[a[1], Expr(:list, _hint_params(items; specializers=true)...), a[3:end]...]
+    end
+    a, ret
+end
 # (defmethod area ((s circle) (k fixnum) other) ...): specialized required parameters
 @special "defmethod" a e begin
     _arity("defmethod", a, 2, typemax(Int))
+    a, ret = _method_hints(a)
     name = a[1]
     qual = _qualified_name(name)   # (defmethod Base:+ ((a pt) (b pt)) ...) extends Base.:+
     qual || name isa Symbol || throw(CompileError("defmethod: invalid name $(print_str(name))"))
@@ -830,12 +856,14 @@ end
         fname = kebab_to_snake(name)
         push!(_GENERICS, (e.mod, fname))
     end
-    menv() = _push_block(_bind(_cross(e), names), name, :return, nothing)[1]
+    chk = ret === nothing || ret in (Symbol("*"), :t) || !_checks(e) ? nothing : julia_type(ret)
+    menv() = _push_block(_bind(_cross(e), names), name, :return, chk)[1]
+    mbody() = (b = _body_or_nil(body, menv()); chk === nothing ? b : Expr(:block, Expr(:(::), b, chk)))
     isempty(eqls) &&
-        return Expr(:function, Expr(:call, fname, params...), _body_or_nil(body, menv()))
+        return Expr(:function, Expr(:call, fname, params...), mbody())
     any(p -> p isa Symbol && startswith(String(p), "&"), ll.args) &&
         throw(CompileError("defmethod: (eql v) cannot be combined with &optional/&key/&rest"))
-    impl = Expr(:function, Expr(:tuple, params...), _body_or_nil(body, menv()))
+    impl = Expr(:function, Expr(:tuple, params...), mbody())
     # params[i] is `x` or `x::T`; the dispatcher uses fresh names and the same type
     ptype(q) = q isa Expr && q.head === :(::) ? q.args[end] : :Any
     pos = Dict(eqls)

@@ -222,8 +222,8 @@ functions such as `sort` take keywords from Lisp:
 
 ### Types
 
-Types are written as in Common Lisp and translated to Julia types. They go in
-`x::T`, in `(the T form)` and in `(declare ...)`.
+Types are written as in Common Lisp and translated to Julia types. They go in a hint
+(`^T x`, see [Type hints](#type-hints-t)), in `x::T`, in `(the T form)` and in `(declare ...)`.
 
 ```lisp
 (the fixnum x)                       ; x::Int
@@ -260,8 +260,8 @@ unchanged.
 
 ### Type hints: ^T
 
-In `defn` and `defn-` a symbol that starts with `^` is a type hint, as in Clojure. It is read
-as one symbol (`^double-float`); a bare `^` is still the power operator.
+In `defn`, `defn-` and `defmethod` a symbol that starts with `^` is a type hint, as in Clojure. It is
+read as one symbol (`^double-float`); a bare `^` is still the power operator.
 
 ```clojure
 (defn half ^double-float [n] (/ n 2.0))             ; the result is asserted Float64
@@ -274,11 +274,35 @@ as one symbol (`^double-float`); a bare `^` is still the power operator.
   `declaim ftype`, a `TypeError` if the body gives another type. With a docstring it goes
   after the string: `(defn f "doc" ^fixnum [x] ...)`.
 - A hint before a parameter is `(n fixnum)`, that is `n::Int`: a wrong argument is a `MethodError`.
-  `fn` takes hints on parameters too, but has no return hint.
+  `fn` takes the same hints, and `^R` before the vector (or the name) is its result type:
+  `((fn ^fixnum [x] (* x 2)) 4)`, `(fn ^fixnum fact [n] ...)`.
+- A hint before a binding name in `let`, `let*` and `loop` types the local, in place of
+  `(declare (type T x))`. The init is converted on assignment, so an accumulator that starts
+  as an `Int` stays a `Float64` (no `Union`):
+  ```clojure
+  (let [^double-float s 0 n 1] ...)
+  (loop [^double-float s 0 i 0] (if (< i 3) (recur (+ s 1) (inc i)) s))   ; => 3.0
+  ```
 - A hint is any specifier of the [type table](#declaim-ftype-and-optimize), including `defstruct`
   names. `^*` and `^t` add no assertion.
+- A compound type is written with a bare `^` before the list: `^(vector double-float) v`,
+  `^(or fixnum null)`. A bare `^` followed by anything else is still the power operator.
 - A `declaim ftype` for the same name keeps its parameter types; the hint sets the result.
 - `(declaim (optimize (safety 0)))` turns the result check off, as for `ftype`.
+
+The hint is the canonical way to write a type, and the other forms stay accepted:
+
+| What | Hint | Equivalent forms |
+|------|------|------------------|
+| Parameter | `^T x` | `x::T`, `(x T)`, `(:: x T)` |
+| Result | `^R` before the vector | `(declaim (ftype (function (A) R) f))`, `(the R form)` |
+| Local (`let`, `let*`, `loop`) | `^T x` before the name | `(declare (type T x))` |
+| `defmethod` specializer | `^T x` | `((x T))` |
+| `defmethod` on a value | `^(eql v) x` | `((x (eql v)))` |
+
+`x::T` is kept for code that is close to Julia. `declare`, `the` and `declaim` are still the
+forms for a type that is not at the definition (`the` on one value, `declaim ftype` ahead of a
+`defun`).
 
 | CL | Julia |
 |----|-------|
@@ -331,6 +355,14 @@ dispatch is Julia's multiple dispatch, so several parameters can be specialized:
   follow as usual.
 - A specializer wins over a `declare` on the same parameter. A `declare` on
   an unspecialized parameter works as in `defun`.
+- Type hints, as in `defn` (see [Type hints](#type-hints-t)): `^T x` in the parameter vector is the
+  specializer `(x T)`, and `^R` before the vector (or the name) is the result type, checked
+  as in `declaim ftype` (a `TypeError`). It also works with `eql` methods and with a qualified
+  name (`Base:+`).
+  ```clojure
+  (defmethod area ^double-float [^circle s] (* 3.14 (circle-r s) (circle-r s)))
+  (defmethod Base:+ ^pt [^pt a ^pt b] (make-pt :x (+ (pt-x a) (pt-x b)) :y (+ (pt-y a) (pt-y b))))
+  ```
 - A docstring and an empty body are accepted (an empty body returns `nil`).
 - `(defgeneric name (params) [doc])` is optional: it only declares the
   function (`function name end`). Repeating it, or writing it after the
@@ -349,6 +381,8 @@ dispatch is Julia's multiple dispatch, so several parameters can be specialized:
   `MethodError`, not the `fixnum` method). Put the fallback on `t`.
   `eql` cannot be combined with `&optional`/`&key`/`&rest` (`CompileError`).
   Strings in `eql` compare by value.
+  In the Clojure style the specializer is `^(eql v) x`: `(defmethod color [^(eql :red) x] ...)`.
+  The list form `((x (eql :red)))` is the same.
 
   ```lisp
   (defmethod color ((x (eql :red))) "ff0000")

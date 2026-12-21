@@ -38,23 +38,46 @@ end
 #   (defn half ^double-float [^fixnum n] (/ n 2.0))
 # A hint on the name or on the vector types the result (a TypeError if the body gives another
 # type, as with `declaim ftype`); on a parameter it is `(n fixnum)`. The hint is read as one
-# symbol, `^double-float`; a bare `^` is still the power operator.
+# symbol, `^double-float`; a bare `^` is still the power operator. A compound type is written
+# with a bare `^` before it: `^(vector double-float)`, `^(or fixnum null)`, `^(eql :red)`.
 
 _is_hint(x) = x isa Symbol && length(String(x)) > 1 && startswith(String(x), "^")
 _hint_type(x) = Symbol(String(x)[2:end])
 
-# [^double-float x y] -> [(:: x double-float) y]
-function _hint_params(ll)
+# The hint at position `i` of the vector `v`: `^T`, or a bare `^` before a compound type.
+# Returns (type, number of forms it takes), or nothing.
+function _hint_at(v, i)
+    i <= length(v) || return nothing
+    _is_hint(v[i]) && return (_hint_type(v[i]), 1)
+    v[i] === :^ && i < length(v) && _islist(v[i+1]) && return (v[i+1], 2)
+    nothing
+end
+
+# (type, rest) when the vector `v` starts with a hint, else (nothing, v).
+function _split_hint(v)
+    h = _hint_at(v, 1)
+    h === nothing ? (nothing, v) : (h[1], v[h[2]+1:end])
+end
+
+# [^double-float x y] -> [(:: x double-float) y]: an annotation `x::T`.
+# With `specializers`, the required parameters become the pair `(x T)` instead, which is how
+# defmethod writes a dispatch specializer (`^(eql :red) x` is `(x (eql :red))`); after
+# `&optional`/`&rest`/`&key` it stays `(:: x T)`.
+function _hint_params(ll; specializers=false)
     ll isa AbstractVector || return ll
     out = Any[]
+    required = true
     i = 1
     while i <= length(ll)
         p = ll[i]
-        if _is_hint(p)
-            i < length(ll) && ll[i+1] isa Symbol && !_is_hint(ll[i+1]) ||
-                throw(CompileError("type hint $(p) must be followed by a parameter name"))
-            push!(out, Expr(:list, :(::), ll[i+1], _hint_type(p)))
-            i += 2
+        p isa Symbol && startswith(String(p), "&") && (required = false)
+        h = _hint_at(ll, i)
+        if h !== nothing
+            T, j = h[1], i + h[2]
+            j <= length(ll) && ll[j] isa Symbol && _hint_at(ll, j) === nothing ||
+                throw(CompileError("type hint $(print_str(p)) must be followed by a parameter name"))
+            push!(out, specializers && required ? Expr(:list, ll[j], T) : Expr(:list, :(::), ll[j], T))
+            i = j + 1
         else
             push!(out, p)
             i += 1
@@ -63,6 +86,29 @@ function _hint_params(ll)
     out
 end
 
+# [^double-float s 0.0 n 1] -> ([s 0.0 n 1], [(s, double-float)]): the hints of a binding vector.
+# A hint is only valid before a name (an even position); the values keep their place.
+function _binding_hints(bv::AbstractVector)
+    any(x -> _is_hint(x) || x === :^, bv) || return bv, Tuple{Symbol,Any}[]
+    out, hints = Any[], Tuple{Symbol,Any}[]
+    i = 1
+    while i <= length(bv)
+        h = _hint_at(bv, i)
+        if h !== nothing
+            iseven(length(out)) && i + h[2] <= length(bv) &&
+                bv[i+h[2]] isa Symbol && _hint_at(bv, i + h[2]) === nothing ||
+                throw(CompileError("type hint $(print_str(bv[i])) must be followed by a binding name"))
+            j = i + h[2]
+            push!(hints, (bv[j], h[1]))
+            push!(out, bv[j])
+            i = j + 1
+        else
+            push!(out, bv[i])
+            i += 1
+        end
+    end
+    out, hints
+end
 # `(defun name ll body...)` whose result is checked against the hint `ret` (nothing: no check).
 # The check goes through `ftypes`, where a `declaim ftype` of the same name keeps its parameter types.
 function _defun_returning(args, e, name, ret)
@@ -77,25 +123,25 @@ function _defun_returning(args, e, name, ret)
     end
 end
 
-_is_arity_clause(x) = _islist(x) && !isempty(x.args) &&
-    (x.args[1] isa AbstractVector ||
-     _is_hint(x.args[1]) && length(x.args) > 1 && x.args[2] isa AbstractVector)
+function _is_arity_clause(x)
+    _islist(x) && !isempty(x.args) || return false
+    _, rest = _split_hint(x.args)
+    !isempty(rest) && rest[1] isa AbstractVector
+end
 
 # (defn [^T] name ["doc"] [^T] [params] body...) or (defn name ["doc"] ([params] body...)...)
 function _defn(who, a, e)
     _arity(who, a, 2, typemax(Int))
-    ret = nothing
-    if _is_hint(a[1])
-        ret, a = _hint_type(a[1]), a[2:end]
-        _arity(who, a, 2, typemax(Int))
-    end
+    ret, a = _split_hint(a)
+    _arity(who, a, 2, typemax(Int))
     name, rest = a[1], a[2:end]
     doc = nothing
     if rest[1] isa AbstractString && length(rest) > 1
         doc, rest = rest[1], rest[2:end]
     end
-    if _is_hint(rest[1]) && length(rest) > 1
-        ret, rest = _hint_type(rest[1]), rest[2:end]
+    t, after = _split_hint(rest)
+    if t !== nothing && !isempty(after)
+        ret, rest = t, after
     end
     one(r, ll, body) = begin
         ll = _plist(_hint_params(ll))
@@ -106,9 +152,8 @@ function _defn(who, a, e)
         _defun_returning([args; body], e, name, r)
     end
     clause(c) = begin
-        cargs, r = c.args, ret
-        _is_hint(cargs[1]) && ((r, cargs) = (_hint_type(cargs[1]), cargs[2:end]))
-        one(r, cargs[1], cargs[2:end])
+        r, cargs = _split_hint(c.args)
+        one(r === nothing ? ret : r, cargs[1], cargs[2:end])
     end
     if _is_arity_clause(rest[1])
         all(_is_arity_clause, rest) || throw(CompileError("$who: every arity needs a parameter vector"))
@@ -119,24 +164,34 @@ end
 @special "defn" a e _defn("defn", a, e)
 @special "defn-" a e _defn("defn-", a, e)
 
-# (fn [params] body...) or (fn name [params] body...): the name is bound inside the body.
+# The result of the `function` Expr `f` asserted to be of the hinted type `ret` (as in `defun`).
+function _check_result(f::Expr, ret, e)
+    (ret === nothing || ret in (Symbol("*"), :t) || !_checks(e)) && return f
+    Expr(:function, f.args[1], Expr(:block, Expr(:(::), f.args[2], julia_type(ret))))
+end
+
+# (fn [^R] [name] [^R] [params] body...): the name is bound inside the body; `^R` is the result type.
 @special "fn" a e begin
     _arity("fn", a, 1, typemax(Int))
-    _is_hint(a[1]) && throw(CompileError("fn: a return type hint is not supported (use ^T on the parameters)"))
+    ret, a = _split_hint(a)
+    _arity("fn", a, 1, typemax(Int))
     name = a[1] isa Symbol ? a[1] : nothing
     name === nothing || (a = a[2:end])
+    _arity("fn", a, 1, typemax(Int))
+    t, after = _split_hint(a)
+    t === nothing || ((ret, a) = (t, after))
     _arity("fn", a, 1, typemax(Int))
     ll = _plist(_hint_params(a[1]))
     _islist(ll) || throw(CompileError("fn: parameter vector expected, got $(print_str(ll))"))
     body = _recur_body(ll, a[2:end])
     if name === nothing
-        _lambda(ll, body, e)
+        _check_result(_lambda(ll, body, e), ret, e)
     else
         n = kebab_to_snake(name)
         decls, body = parse_declarations(body)
         params, names = _lambda_list(ll, e, decls)
         f = Expr(:function, Expr(:call, n, params...), _body_or_nil(body, _bind(_cross(e), [names; n])))
-        Expr(:let, Expr(:block), Expr(:block, f, n))
+        Expr(:let, Expr(:block), Expr(:block, _check_result(f, ret, e), n))
     end
 end
 
@@ -219,7 +274,8 @@ end
 const _RECUR = Symbol("%recur")
 
 function _clj_loop(a, e)
-    bv = a[1]
+    bv, hints = _binding_hints(a[1])
+    types = Dict{Symbol,Any}(kebab_to_snake(n) => julia_type(T) for (n, T) in hints)   # `^T` on a name
     iseven(length(bv)) || throw(CompileError("loop: [name value ...] needs an even number of forms"))
     names = Symbol[]
     inits = Any[]
@@ -227,7 +283,7 @@ function _clj_loop(a, e)
     for i in 1:2:length(bv)
         bv[i] isa Symbol || throw(CompileError("loop: invalid binding name $(print_str(bv[i]))"))
         n = kebab_to_snake(bv[i])
-        push!(inits, Expr(:(=), n, compile_form(bv[i+1], env)))
+        push!(inits, Expr(:(=), _typed(n, types), compile_form(bv[i+1], env)))
         push!(names, n)
         env = _bind(env, [n])
     end
@@ -235,7 +291,7 @@ function _clj_loop(a, e)
     res = _gensym("loop_val")
     benv, entry = _push_block(env, _RECUR, :recur, states)
     body = _body_or_nil(a[2:end], benv)
-    inner = Expr(:let, Expr(:block, (Expr(:(=), n, s) for (n, s) in zip(names, states))...),
+    inner = Expr(:let, Expr(:block, (Expr(:(=), _typed(n, types), s) for (n, s) in zip(names, states))...),
                  Expr(:block, Expr(:(=), res, body)))
     Expr(:let, Expr(:block, inits...),
          Expr(:block,

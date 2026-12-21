@@ -83,4 +83,72 @@ using Lia
         @test ev("(k :a :b)", env) == :ab
         @test ev("(k :a :c)", env) == :other
     end
+
+    @testset "type hints: ^T x and ^R" begin
+        env = Lia.new_env()
+        # ^T x in the vector is the specializer
+        @test cmp("(defmethod area [^circle s] 1)").args[1] == :(area(s::Circle))
+        @test cmp("(defmethod f [^fixnum x ^double-float y z] 1)").args[1] == :(f(x::Int, y::Float64, z))
+        ev("(defmethod describe [^fixnum x] :int)", env)
+        ev("(defmethod describe [^string x] :str)", env)
+        ev("(defmethod describe [x] :any)", env)
+        @test ev("(describe 1)", env) == :int
+        @test ev("(describe \"a\")", env) == :str
+        @test ev("(describe 1.5)", env) == :any
+        # ^R before the vector or before the name is the result type
+        ev("(defmethod half ^double-float [^fixnum n] (/ n 2.0))", env)
+        @test ev("(half 3)", env) === 1.5
+        ev("(defmethod ^double-float half2 [^fixnum n] (/ n 2.0))", env)
+        @test ev("(half2 3)", env) === 1.5
+        ev("(defmethod bad ^double-float [^fixnum n] n)", env)
+        @test_throws TypeError ev("(bad 1)", env)
+        # the list form of the specializers still works, with a result hint
+        ev("(defmethod old ^fixnum ((x fixnum)) (+ x 1))", env)
+        @test ev("(old 1)", env) === 2
+        ev("(defmethod old2 ((x fixnum)) 1)", env)
+        @test ev("(old2 1)", env) === 1
+        # the eql path and the qualified path check the result too
+        ev("(defmethod color ^string [(x (eql :red))] \"ff0000\")", env)
+        @test_throws TypeError ev("(defmethod color2 ^string ((x (eql :red))) 1) (color2 :red)", env)
+        ev("(defstruct pt x y)", env)
+        ev("(defmethod Base:+ ^pt [^pt a ^pt b] (make-pt :x (+ (pt-x a) (pt-x b)) :y (+ (pt-y a) (pt-y b))))", env)
+        @test ev("(pt-x (+ (make-pt :x 1 :y 2) (make-pt :x 3 :y 4)))", env) == 4
+        ev("(defmethod Base:- ^fixnum [^pt a ^pt b] 1.5)", env)
+        @test_throws TypeError ev("(- (make-pt :x 1 :y 2) (make-pt :x 3 :y 4))", env)
+        @test ev("(- 5 3)", env) == 2
+        # ^* and ^t add no check
+        ev("(defmethod any ^t [^fixnum n] :ok)", env)
+        @test ev("(any 1)", env) == :ok
+        # errors
+        @test_throws CompileError ev("(defmethod e1 [^fixnum] 1)", env)
+    end
+
+    @testset "eql in the Clojure style: ^(eql v) x" begin
+        env = Lia.new_env()
+        ev("(defmethod color [^(eql :red) x] \"ff0000\")", env)
+        ev("(defmethod color [^(eql 1) x] \"one\")", env)
+        ev("(defmethod color [x] \"unknown\")", env)
+        @test ev("(color :red)", env) == "ff0000"
+        @test ev("(color 1)", env) == "one"
+        @test ev("(color 1.0)", env) == "unknown"
+        @test ev("(color :blue)", env) == "unknown"
+        # with other specializers, several eql parameters and a result hint
+        ev("(defmethod g ^fixnum [^(eql :a) x ^fixnum y] (+ y 1))", env)
+        ev("(defmethod g [x ^fixnum y] y)", env)
+        @test ev("(g :a 1)", env) === 2
+        @test ev("(g :z 1)", env) === 1
+        ev("(defmethod k [^(eql :a) x ^(eql :b) y] :ab)", env)
+        ev("(defmethod k [x y] :other)", env)
+        @test ev("(k :a :b)", env) == :ab
+        @test ev("(k :a :c)", env) == :other
+        # the result hint may be a compound type too
+        ev("(defmethod h ^(or fixnum null) [^(eql :a) x] nil)", env)
+        @test ev("(h :a)", env) === nothing
+        ev("(defmethod h2 ^(or fixnum null) [^(eql :a) x] 1.5)", env)
+        @test_throws TypeError ev("(h2 :a)", env)
+        # the list form of eql still works
+        ev("(defmethod old ((x (eql :a))) 1)", env)
+        @test ev("(old :a)", env) == 1
+        @test_throws CompileError ev("(defmethod e1 [^(eql :a)] 1)", env)
+    end
 end
