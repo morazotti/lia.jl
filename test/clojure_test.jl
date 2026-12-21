@@ -26,6 +26,41 @@ using Lia
         @test_throws CE ev("(defn f x x)")
     end
 
+    @testset "type hints: ^T" begin
+        env = Lia.new_env()
+        # a hint before the parameter vector types the result
+        ev("(defn half ^double-float [n] (/ n 2.0))", env)
+        @test ev("(half 3)", env) === 1.5
+        ev("(defn bad ^double-float [n] n)", env)
+        @test_throws TypeError ev("(bad 1)", env)
+        # a hint on the name, on a parameter, and on both
+        ev("(defn ^double-float half2 [n] (/ n 2.0))", env)
+        @test ev("(half2 3)", env) === 1.5
+        ev("(defn inc2 [^fixnum n] (+ n 2))", env)
+        @test ev("(inc2 1)", env) == 3
+        @test_throws MethodError ev("(inc2 1.5)", env)
+        ev("(defn add ^fixnum [^fixnum a ^fixnum b] (+ a b))", env)
+        @test ev("(add 1 2)", env) === 3
+        @test_throws MethodError ev("(add 1 2.0)", env)
+        # with a docstring, with several arities (one hint per clause), with recur
+        ev("(defn d \"doc\" ^fixnum [x] (+ x 1))", env)
+        @test ev("(d 1)", env) === 2
+        ev("(defn ar ([x] (ar x 10)) (^fixnum [x y] (+ x y)))", env)
+        @test ev("(ar 1)", env) == 11
+        ev("(defn count-down ^fixnum [^fixnum n] (if (zero? n) 0 (recur (dec n))))", env)
+        @test ev("(count-down 5)", env) === 0
+        # fn takes hints on parameters; the power operator is still ^
+        @test ev("((fn [^fixnum x] (* x 2)) 4)", env) == 8
+        @test ev("(^ 2 3)", env) == 8
+        # a declaim ftype of the same name keeps its parameter types
+        ev("(declaim (ftype (function (fixnum) t) tf))", env)
+        ev("(defn tf ^double-float [n] (* 1.0 n))", env)
+        @test_throws MethodError ev("(tf 1.5)", env)
+        # errors
+        @test_throws CE ev("(defn e1 [^fixnum] 1)")
+        @test_throws CE ev("(fn ^fixnum [x] x)")
+    end
+
     @testset "let is sequential" begin
         @test ev("(let [a 1 b (+ a 1)] (* a b))") == 2
         @test ev("(let [x 1] (let [x 2 y x] y))") == 2

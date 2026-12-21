@@ -258,6 +258,28 @@ and `(declare (optimize ...))` inside a body has no effect. Other `declaim`
 entries are accepted and ignored. Without declarations the emitted code is
 unchanged.
 
+### Type hints: ^T
+
+In `defn` and `defn-` a symbol that starts with `^` is a type hint, as in Clojure. It is read
+as one symbol (`^double-float`); a bare `^` is still the power operator.
+
+```clojure
+(defn half ^double-float [n] (/ n 2.0))             ; the result is asserted Float64
+(defn add ^fixnum [^fixnum a ^fixnum b] (+ a b))    ; ::Int parameters and an Int result
+(defn ^double-float half2 [n] (/ n 2.0))           ; the hint may also precede the name
+(defn ar ([x] (ar x 10)) (^fixnum [x y] (+ x y)))   ; with several arities: one hint per clause
+```
+
+- A hint before the parameter vector (or the name) is the return type: the same check as
+  `declaim ftype`, a `TypeError` if the body gives another type. With a docstring it goes
+  after the string: `(defn f "doc" ^fixnum [x] ...)`.
+- A hint before a parameter is `(n fixnum)`, that is `n::Int`: a wrong argument is a `MethodError`.
+  `fn` takes hints on parameters too, but has no return hint.
+- A hint is any specifier of the [type table](#declaim-ftype-and-optimize), including `defstruct`
+  names. `^*` and `^t` add no assertion.
+- A `declaim ftype` for the same name keeps its parameter types; the hint sets the result.
+- `(declaim (optimize (safety 0)))` turns the result check off, as for `ftype`.
+
 | CL | Julia |
 |----|-------|
 | `t` | `Any` |

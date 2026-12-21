@@ -32,29 +32,89 @@ function _recur_body(ll, body)
     Any[Expr(:list, :loop, bs, body...)]
 end
 
-_is_arity_clause(x) = _islist(x) && !isempty(x.args) && x.args[1] isa AbstractVector
+# ---- type hints: ^double-float -----------------------------------------------------------
+#
+# As in Clojure, `^T` before a name, a parameter vector or a parameter is a type hint:
+#   (defn half ^double-float [^fixnum n] (/ n 2.0))
+# A hint on the name or on the vector types the result (a TypeError if the body gives another
+# type, as with `declaim ftype`); on a parameter it is `(n fixnum)`. The hint is read as one
+# symbol, `^double-float`; a bare `^` is still the power operator.
 
-# (defn name ["doc"] [params] body...) or (defn name ["doc"] ([params] body...)...)
+_is_hint(x) = x isa Symbol && length(String(x)) > 1 && startswith(String(x), "^")
+_hint_type(x) = Symbol(String(x)[2:end])
+
+# [^double-float x y] -> [(:: x double-float) y]
+function _hint_params(ll)
+    ll isa AbstractVector || return ll
+    out = Any[]
+    i = 1
+    while i <= length(ll)
+        p = ll[i]
+        if _is_hint(p)
+            i < length(ll) && ll[i+1] isa Symbol && !_is_hint(ll[i+1]) ||
+                throw(CompileError("type hint $(p) must be followed by a parameter name"))
+            push!(out, Expr(:list, :(::), ll[i+1], _hint_type(p)))
+            i += 2
+        else
+            push!(out, p)
+            i += 1
+        end
+    end
+    out
+end
+
+# `(defun name ll body...)` whose result is checked against the hint `ret` (nothing: no check).
+# The check goes through `ftypes`, where a `declaim ftype` of the same name keeps its parameter types.
+function _defun_returning(args, e, name, ret)
+    ret === nothing && return SPECIAL[:defun](args, e)
+    key = kebab_to_snake(name)
+    old = get(e.ftypes, key, nothing)
+    e.ftypes[key] = (old === nothing ? Any[] : old[1], ret in (Symbol("*"), :t) ? nothing : julia_type(ret))
+    try
+        SPECIAL[:defun](args, e)
+    finally
+        old === nothing ? delete!(e.ftypes, key) : (e.ftypes[key] = old)
+    end
+end
+
+_is_arity_clause(x) = _islist(x) && !isempty(x.args) &&
+    (x.args[1] isa AbstractVector ||
+     _is_hint(x.args[1]) && length(x.args) > 1 && x.args[2] isa AbstractVector)
+
+# (defn [^T] name ["doc"] [^T] [params] body...) or (defn name ["doc"] ([params] body...)...)
 function _defn(who, a, e)
     _arity(who, a, 2, typemax(Int))
+    ret = nothing
+    if _is_hint(a[1])
+        ret, a = _hint_type(a[1]), a[2:end]
+        _arity(who, a, 2, typemax(Int))
+    end
     name, rest = a[1], a[2:end]
     doc = nothing
     if rest[1] isa AbstractString && length(rest) > 1
         doc, rest = rest[1], rest[2:end]
     end
-    one(ll, body) = begin
-        ll = _plist(ll)
+    if _is_hint(rest[1]) && length(rest) > 1
+        ret, rest = _hint_type(rest[1]), rest[2:end]
+    end
+    one(r, ll, body) = begin
+        ll = _plist(_hint_params(ll))
         _islist(ll) || throw(CompileError("$who: parameter vector expected, got $(print_str(ll))"))
         body = _recur_body(ll, body)
         args = Any[name, ll]
         doc === nothing || isempty(body) || push!(args, doc)
-        SPECIAL[:defun]([args; body], e)
+        _defun_returning([args; body], e, name, r)
+    end
+    clause(c) = begin
+        cargs, r = c.args, ret
+        _is_hint(cargs[1]) && ((r, cargs) = (_hint_type(cargs[1]), cargs[2:end]))
+        one(r, cargs[1], cargs[2:end])
     end
     if _is_arity_clause(rest[1])
         all(_is_arity_clause, rest) || throw(CompileError("$who: every arity needs a parameter vector"))
-        return Expr(:block, (one(c.args[1], c.args[2:end]) for c in rest)...)
+        return Expr(:block, (clause(c) for c in rest)...)
     end
-    one(rest[1], rest[2:end])
+    one(ret, rest[1], rest[2:end])
 end
 @special "defn" a e _defn("defn", a, e)
 @special "defn-" a e _defn("defn-", a, e)
@@ -62,10 +122,11 @@ end
 # (fn [params] body...) or (fn name [params] body...): the name is bound inside the body.
 @special "fn" a e begin
     _arity("fn", a, 1, typemax(Int))
+    _is_hint(a[1]) && throw(CompileError("fn: a return type hint is not supported (use ^T on the parameters)"))
     name = a[1] isa Symbol ? a[1] : nothing
     name === nothing || (a = a[2:end])
     _arity("fn", a, 1, typemax(Int))
-    ll = _plist(a[1])
+    ll = _plist(_hint_params(a[1]))
     _islist(ll) || throw(CompileError("fn: parameter vector expected, got $(print_str(ll))"))
     body = _recur_body(ll, a[2:end])
     if name === nothing

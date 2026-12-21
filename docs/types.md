@@ -54,6 +54,14 @@ warning and becomes `Any`.
 (half 3)    ;=> 1.5
 ```
 
+- In `defn`, a type hint with `^` does the same, as in Clojure: `^T` before the parameter
+  vector types the result and `^T` before a parameter types the parameter.
+
+```clojure
+(defn half ^double-float [^fixnum n] (/ n 2.0))
+(half 3)    ;=> 1.5
+```
+
 - `(declaim (optimize (safety 0)))` switches off `the` and the return check for
   the forms that follow.
 
