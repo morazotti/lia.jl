@@ -12,7 +12,7 @@
 
 (defn num? [x] (isa x Number))
 
-(defn ->sym [e vars]
+(defn ->sym [e &optional (vars (Dict))]
   (cond (num? e) e
         (isa e Symbol) (do (when (not (haskey vars e))
                              (setf (get vars e) (Symbolics:variable e)))
