@@ -134,6 +134,10 @@ A symbol that starts with `^` and has more characters is one symbol, `^fixnum`: 
 as a type hint in `defn`, `fn`, `defmethod`, `let` and `loop` (see [types.md](types.md)). A bare `^` before
 a list, `^(or fixnum null) x`, is a compound hint, and a bare `^` anywhere else is the power operator.
 
+`^:const` and `^:mutable` (a `^` followed by `:` and a name) are metadata flags, and each is also one
+symbol, not a module path: `(def ^:const tol 1e-12)` and `(defstruct ^:mutable p x)`. They are only
+valid in `def` and `defstruct` (see [compiler.md](compiler.md)); anywhere else they are a `CompileError`.
+
 ### `#.` (read-eval)
 
 `#.expr` evaluates `expr` while reading and the value is the form read:

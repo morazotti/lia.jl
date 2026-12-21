@@ -171,7 +171,7 @@ cannot be mixed with `&optional`, `&key` or `&rest`.
 ## defstruct
 
 ```lisp
-(defstruct (particle (:mutable t))
+(defstruct ^:mutable particle
   (mass 1.0 :type double-float)
   (pos  0.0 :type double-float))
 
@@ -182,8 +182,9 @@ cannot be mixed with `&optional`, `&key` or `&rest`.
 ```
 
 `defstruct` defines a Julia `struct` with typed fields, the constructor
-`make-NAME`, the accessors `NAME-SLOT` and the predicate `NAME-p`. `(:mutable t)`
-allows `setf` on the accessors; `(:conc-name prefix)` changes the accessor
+`make-NAME`, the accessors `NAME-SLOT` and the predicate `NAME-p`. `^:mutable` before the name
+(or the list form `(particle (:mutable t))`) allows `setf` on the accessors, and `^:const` before
+a slot makes that slot constant; `(:conc-name prefix)` changes the accessor
 prefix. The name is a type, so it can specialize a `defmethod` or appear in
 `(the particle x)`. Assigning a value of the wrong type to a field is a Julia
 error. `:include` is not supported, and a struct cannot be redefined with a

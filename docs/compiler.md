@@ -133,7 +133,7 @@ error; `:when` in `doseq` is a `CompileError`; `(empty? {})` raises
 | `(do f...)` | evaluates in order, returns the last (`progn`); a `do` with a binding list of lists and an end-test list is the CL iteration, below |
 | `(fn [params] f...)`, `(fn name [params] f...)` | anonymous function; the optional `name` is bound inside the body, for recursion. `(lambda (params) f...)` is the same |
 | `(defn name [params] [doc] f...)` | defines a global function; `[x & rest]` for varargs; a docstring may come right after the name. `(defn name ([x] ...) ([x y] ...))` defines one method per arity. `(defun name (params) f...)` is the same; `defn-` is `defn` (there are no private names) |
-| `(def name [doc] [value])` | a global, re-evaluated each time (like `defparameter`) |
+| `(def name [doc] [value])` | a global, re-evaluated each time (like `defparameter`). `(def ^:const name value)` is a Julia `const`: it can be defined again with a new value, and `^T` types it: `(def ^:const ^double-float tol 1e-12)` |
 | `(loop [i 0 acc 1] f...)` and `(recur a b)` | an explicit loop: `recur` jumps back with new values, in tail position of its `loop`, or of a `fn`/`defn` (then it restarts the function). Bindings are sequential; each iteration gets fresh variables, so closures capture them. No stack growth. A `loop` that starts with a `[` is this one; any other is [CL's loop](loop.md) |
 | `(doseq [x xs y ys] f...)` | nested iteration; `dolist`/`dotimes` do the same for one variable (`(dotimes [i n] ...)` counts from `0` to `n-1`; for 1-based indices use `dotimes-1` or `doindex`) |
 | `(for [x xs :when (p x) y ys] expr)` | an eager comprehension: returns a `Vector` |
@@ -423,8 +423,11 @@ dispatch is Julia's multiple dispatch, so several parameters can be specialized:
 It defines a Julia `struct Ponto` (CamelCase of the name) with typed fields
 (slot `:type` goes through the type table), the constructor `make-NAME`, the
 accessors `NAME-SLOT` and the predicate `NAME-p`. The name works as a type:
-`(p::ponto ...)`, `(the ponto x)`. Options: `(:mutable t)` (makes `setf` of the
-accessors legal; a `:read-only t` slot stays constant), `(:conc-name prefix)`.
+`(p::ponto ...)`, `(the ponto x)`. Options: `^:mutable` before the name, `(defstruct ^:mutable ponto x)`,
+makes `setf` of the accessors legal (the list form `(ponto (:mutable t))` is the same);
+`^:const` before a slot makes it constant, `(defstruct ^:mutable p ^:const id name)`, in place of
+`:read-only t`; `(:conc-name prefix)` changes the accessor prefix. A flag in any other form is a
+`CompileError`.
 `:include` is not supported. A wrong field type is Julia's `MethodError`.
 Julia cannot redefine a struct with a different shape in the same session:
 Lia raises a `CompileError` (restart the REPL); an identical redefinition is fine.

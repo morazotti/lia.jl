@@ -87,6 +87,11 @@ function record_definition!(env::CEnv, form, file::AbstractString, line::Int, co
         return
     end
     k in DEF_KINDS && !isempty(a) || return
+    if k === :defstruct   # (defstruct ^:mutable name ...): the flags come before the name
+        i = findfirst(x -> !_is_flag(x), a)
+        i === nothing && return
+        a = a[i:end]
+    end
     nm = a[1]
     nm = _islist(nm) && k === :defstruct && !isempty(nm.args) ? nm.args[1] : nm
     name = print_str(nm)

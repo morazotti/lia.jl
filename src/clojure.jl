@@ -41,8 +41,30 @@ end
 # symbol, `^double-float`; a bare `^` is still the power operator. A compound type is written
 # with a bare `^` before it: `^(vector double-float)`, `^(or fixnum null)`, `^(eql :red)`.
 
-_is_hint(x) = x isa Symbol && length(String(x)) > 1 && startswith(String(x), "^")
+_is_hint(x) = x isa Symbol && length(String(x)) > 1 && startswith(String(x), "^") && !_is_flag(x)
 _hint_type(x) = Symbol(String(x)[2:end])
+
+# The metadata in front of a name, as in Clojure's `(def ^:const ^double-float tol 1e-12)`: the flags
+# (`^:const` is `:const`, only those in `allowed`) and, if `types`, one type hint. Returns
+# (flags, type or nothing, the rest). `defstruct` takes `^:mutable` the same way.
+function _take_meta(a, who, allowed; types=true)
+    flags, T = Symbol[], nothing
+    while !isempty(a)
+        x = a[1]
+        if _is_flag(x)
+            f = Symbol(String(x)[3:end])
+            f in allowed || throw(CompileError("$who: unsupported flag $(print_str(x))"))
+            push!(flags, f)
+            a = a[2:end]
+        elseif types && (h = _hint_at(a, 1)) !== nothing
+            T === nothing || throw(CompileError("$who: two type hints"))
+            T, a = h[1], a[h[2]+1:end]
+        else
+            break
+        end
+    end
+    flags, T, a
+end
 
 # The hint at position `i` of the vector `v`: `^T`, or a bare `^` before a compound type.
 # Returns (type, number of forms it takes), or nothing.
@@ -104,6 +126,7 @@ end
 # [^double-float s 0.0 n 1] -> ([s 0.0 n 1], [(s, double-float)]): the hints of a binding vector.
 # A hint is only valid before a name (an even position); the values keep their place.
 function _binding_hints(bv::AbstractVector)
+    any(_is_flag, bv) && throw(_flag_error(first(filter(_is_flag, bv))))
     any(x -> _is_hint(x) || x === :^, bv) || return bv, Tuple{Symbol,Any}[]
     out, hints = Any[], Tuple{Symbol,Any}[]
     i = 1
@@ -216,11 +239,12 @@ end
     end
 end
 
-# (def name ["doc"] [value]): a global, re-evaluated every time
+# (def [^:const] [^T] name ["doc"] [value]): a global, re-evaluated every time. `^:const` makes it a
+# Julia `const` (it can be defined again, with a new value), `^T` types it.
 @special "def" a e begin
-    _arity("def", a, 1, 3)
+    flags, T, a = _take_meta(a, "def", (:const,))
     length(a) == 3 && a[2] isa AbstractString && (a = Any[a[1], a[3], a[2]])
-    _defglobal(a, e, "def", true)
+    _defglobal(a, e, "def", true; const_=:const in flags, T=T)
 end
 
 # ---- conditionals ---------------------------------------------------------------------

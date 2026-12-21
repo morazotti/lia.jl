@@ -497,6 +497,8 @@ function _read_atom!(r::PosReader)
         length(tok) == 1 && throw(ReaderError("invalid keyword: $tok", line, col))
         return QuoteNode(Symbol(tok[2:end]))
     end
+    # `^:const`, `^:mutable`: a metadata flag is one symbol, not a module path
+    startswith(tok, "^:") && length(tok) > 2 && return Symbol(tok)
     occursin(':', tok) && return _path(tok, r, line, col)
     Symbol(tok)
 end

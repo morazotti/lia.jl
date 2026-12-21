@@ -319,6 +319,50 @@ using Lia
         @test ev("(assoc [1 2 3] 2 20)") == [1, 20, 3]
         @test ev("(dissoc {:a 1 :b 2} :a)") == Dict(:b => 2)
     end
+    @testset "^:const and ^:mutable" begin
+        env = Lia.new_env()
+        # def ^:const is a Julia const: it can be defined again, and it takes a type hint
+        ev("(def ^:const k 1)", env)
+        ev("(def ^:const k 2)", env)
+        @test ev("k", env) == 2
+        ev("(def ^:const ^double-float tol 1e-12)", env)
+        @test ev("tol", env) === 1.0e-12
+        ev("(def ^double-float ^:const tol2 1e-12)", env)     # the order does not matter
+        @test ev("tol2", env) === 1.0e-12
+        # a const alias of a Julia function that the core already has
+        ev("(def ^:const exp Base:sin)", env)
+        @test ev("(exp 0)", env) === 0.0
+        @test_throws CE ev("(def ^:const nothing-yet)")             # a const needs a value
+        @test_throws CE ev("(def ^:foo y 1)")                       # an unknown flag
+        @test_throws CE ev("(def ^:const ^fixnum ^fixnum z 1)")     # two type hints
+        # def without flags is unchanged
+        ev("(def n 1)", env); ev("(def n \"s\")", env)
+        @test ev("n", env) == "s"
+        # defstruct ^:mutable is (:mutable t)
+        ev("(defstruct ^:mutable mp x)", env)
+        @test ev("(let [q (make-mp :x 1)] (setf (mp-x q) 5) (mp-x q))", env) == 5
+        ev("(defstruct ip x)", env)
+        @test_throws CE ev("(let [q (make-ip :x 1)] (setf (ip-x q) 5))", env)
+        ev("(defstruct ^:mutable (cp (:conc-name c-)) x)", env)
+        @test ev("(let [q (make-cp :x 1)] (setf (c-x q) 7) (c-x q))", env) == 7
+        ev("(defstruct ^:mutable dp \"doc\" x)", env)
+        @test ev("(dp-x (make-dp :x 3))", env) == 3
+        # ^:const on a slot is :read-only: the others stay writable
+        ev("(defstruct ^:mutable sp ^:const id name)", env)
+        @test ev("(let [q (make-sp :id 1 :name 2)] (setf (sp-name q) 5) (sp-name q))", env) == 5
+        @test_throws CE ev("(let [q (make-sp :id 1 :name 2)] (setf (sp-id q) 5))", env)
+        # the list form keeps working, and is the same thing
+        ev("(defstruct (lp (:mutable t)) x)", env)
+        @test ev("(let [q (make-lp :x 1)] (setf (lp-x q) 5) (lp-x q))", env) == 5
+        # a flag anywhere else is an error
+        @test_throws CE ev("(let [x ^:const 1] x)")
+        @test_throws CE ev("(defn f [^:const x] x)")
+        @test_throws CE ev("(loop [^:const i 0] i)")
+        @test_throws CE ev("(defstruct ^:const bad x)")
+        # the reader reads the flag as one symbol: Mod:name is still a path
+        @test Lia.read_string("^:const") === Symbol("^:const")
+        @test Lia.read_string("Base:exp") == :(Base.exp)
+    end
     @testset "get and assoc on structs" begin
         env = Lia.new_env()
         ev("(defstruct item type name)", env)

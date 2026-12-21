@@ -130,6 +130,10 @@ _special_with(s::Symbol, v, body) =
          Expr(:->, Expr(:tuple), Expr(:block, body)),
          Expr(:call, :(=>), s, Expr(:call, Expr(:curly, _R(Base, :Ref), :Any), v)))
 
+# A metadata flag, `^:const` or `^:mutable`: a symbol that starts with `^:`. Only `def` and `defstruct`
+# take them (see `_take_meta` in clojure.jl); anywhere else it is an error.
+_is_flag(x) = x isa Symbol && length(String(x)) > 2 && startswith(String(x), "^:")
+_flag_error(x) = CompileError("$(x): a metadata flag is only valid in def and defstruct")
 # ---- symbols ---------------------------------------------------------------
 
 # a.b.c (dot in the middle) becomes qualified access a.b.c; `.+` and `..` stay as they are.
@@ -158,6 +162,7 @@ Compiles a read form into a Julia Expr. `defmacro` and the macros
 used during compilation run in `env.mod`.
 """
 function compile_form(x::Symbol, env::CEnv)
+    _is_flag(x) && throw(_flag_error(x))
     if (q = _qualified(x, env)) !== nothing
         return _R(q[1].mod, kebab_to_snake(q[2]))   # u/f: the namespace's own binding
     end
@@ -280,6 +285,7 @@ _body(forms, env) = isempty(forms) ? nothing : Expr(:block, (compile_form(f, env
 
 # Lambda-list parameter -> (parameter Expr, introduced name)
 function _param(p, env, decls=Dict{Symbol,Any}())
+    p isa Symbol && _is_flag(p) && throw(_flag_error(p))
     if p isa Symbol
         T = get(decls, kebab_to_snake(p), nothing)
         return T === nothing ? _sym(p) : Expr(:(::), kebab_to_snake(p), T), kebab_to_snake(p)
@@ -972,13 +978,34 @@ end
 
 @special "defstruct" a e _defstruct(a, e)
 
+# The slots of a defstruct with the `^:const` flag that precedes each one: (slot, const?) pairs.
+function _slot_flags(slots)
+    out = Tuple{Any,Bool}[]
+    i = 1
+    while i <= length(slots)
+        const_slot = false
+        while _is_flag(slots[i])
+            String(slots[i]) == "^:const" ||
+                throw(CompileError("defstruct: unsupported slot flag $(print_str(slots[i]))"))
+            const_slot = true
+            i < length(slots) ||
+                throw(CompileError("defstruct: the flag $(print_str(slots[i])) has no slot"))
+            i += 1
+        end
+        push!(out, (slots[i], const_slot))
+        i += 1
+    end
+    out
+end
 # `super` is the Julia supertype of the struct (define-condition uses Exception).
 function _defstruct(a, e; super=nothing)
+    _arity("defstruct", a, 1, typemax(Int))
+    flags, _, a = _take_meta(a, "defstruct", (:mutable,); types=false)   # (defstruct ^:mutable p ...)
     _arity("defstruct", a, 1, typemax(Int))
     spec = a[1]
     name = _islist(spec) ? _head(spec) : spec
     name isa Symbol || throw(CompileError("defstruct: invalid name $(print_str(name))"))
-    mutable, conc = false, string(name, "-")
+    mutable, conc = :mutable in flags, string(name, "-")
     for o in (_islist(spec) ? spec.args[2:end] : [])
         oname, oargs = _islist(o) ? (_head(o), o.args[2:end]) : (o, [])
         if oname === QuoteNode(:mutable)
@@ -993,7 +1020,7 @@ function _defstruct(a, e; super=nothing)
     !isempty(slots) && slots[1] isa AbstractString && (slots = slots[2:end])
     T = _camel(name)
     fields, types, defaults, ro = Symbol[], Any[], Any[], Bool[]
-    for s in slots
+    for (s, const_slot) in _slot_flags(slots)
         sname, rest = s isa Symbol ? (s, []) : _islist(s) && _head(s) isa Symbol ? (_head(s), s.args[2:end]) :
             throw(CompileError("defstruct: invalid slot $(print_str(s))"))
         init = isodd(length(rest)) ? popfirst!(rest) : nothing
@@ -1005,7 +1032,7 @@ function _defstruct(a, e; super=nothing)
         push!(fields, kebab_to_snake(sname))
         push!(types, haskey(opts, QuoteNode(:type)) ? julia_type(opts[QuoteNode(:type)]) : :Any)
         push!(defaults, init)
-        push!(ro, truthy(get(opts, QuoteNode(Symbol("read-only")), nothing)))
+        push!(ro, truthy(get(opts, QuoteNode(Symbol("read-only")), nothing)) || const_slot)
     end
     length(unique(fields)) == length(fields) || throw(CompileError("defstruct: repeated slots"))
     # can the struct refer to itself in field types? No: only already-defined types.
@@ -1054,17 +1081,21 @@ function _note_type_alias!(e::CEnv, s::Symbol, val)
         delete!(_TYPE_ALIASES, key)
     end
 end
-function _defglobal(a, e, who, always)
+# `const_`: `(def ^:const x v)` is a Julia `const`; `T`: a type hint, `x::T`.
+function _defglobal(a, e, who, always; const_=false, T=nothing)
     _arity(who, a, 1, 3)
     n = a[1]
     n isa Symbol || throw(CompileError("$who: invalid name $(print_str(n))"))
     s = kebab_to_snake(n)
+    const_ && length(a) < 2 && throw(CompileError("$who: a ^:const needs a value"))
     push!(e.globals, s)
     init = length(a) >= 2 ? compile_form(a[2], e) : nothing
     always && length(a) >= 2 && !(s in e.locals) && _note_type_alias!(e, s, a[2])
     here = Expr(:macrocall, Symbol("@__MODULE__"), nothing)
     isdef = Expr(:call, _R(Base, :isdefined), here, QuoteNode(s))
     if s in e.specials
+        (const_ || T !== nothing) &&
+            throw(CompileError("$who: $n is a special variable: ^:const and type hints do not apply"))
         refinit = Expr(:call, Expr(:curly, _R(Base, :Ref), :Any), init)
         make = _special_const(s, refinit)
         cur = Expr(:ref, s)
@@ -1074,7 +1105,8 @@ function _defglobal(a, e, who, always)
               Expr(:if, Expr(:call, :!, Expr(:call, _R(Base, :isassigned), cur)), Expr(:(=), Expr(:ref, cur), init))
         return Expr(:block, Expr(:if, isdef, set, make), QuoteNode(n))
     end
-    def = Expr(:global, Expr(:(=), s, init))
+    target = T === nothing ? s : Expr(:(::), s, julia_type(T))
+    def = const_ ? Expr(:const, Expr(:(=), target, init)) : Expr(:global, Expr(:(=), target, init))
     always && return Expr(:block, def, QuoteNode(n))
     Expr(:block, Expr(:if, Expr(:call, :!, isdef), def), QuoteNode(n))
 end
