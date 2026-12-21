@@ -356,6 +356,47 @@ end
 update(m, k, f, args...) = assoc(m, k, f(_parent._get(m, k), args...))
 "(update! coll key f args...): like update, but changes coll in place and returns it."
 update!(m, k, f, args...) = assoc!(m, k, f(_parent._get(m, k), args...))
+
+# ---- nested paths: Dicts, vectors and structs, mixed -------------------------------------
+
+_path(ks) = (p = collect(_items(ks)); Base.isempty(p) && throw(ArgumentError("empty key path")); p)
+
+"(get-in coll [k ...] [default]): the value at the path of keys; default (nil) if any step is missing."
+function get_in(m, ks, d=nothing)
+    missing_step = Base.gensym(:missing)
+    cur = m
+    for k in _items(ks)
+        cur = _parent._get(cur, k, missing_step)
+        cur === missing_step && return d
+    end
+    cur
+end
+
+"(assoc-in coll [k ...] val): a copy with the value at the path replaced; every level on the path is copied and missing levels are Dicts."
+function assoc_in(m, ks, v)
+    p = _path(ks)
+    Base.length(p) == 1 && return assoc(m, p[1], v)
+    assoc(m, p[1], assoc_in(_parent._get(m, p[1]), p[2:end], v))
+end
+
+"(update-in coll [k ...] f args...): a copy with the value at the path replaced by (f old args...); old is nil if missing."
+update_in(m, ks, f, args...) = assoc_in(m, ks, f(get_in(m, ks), args...))
+
+"(assoc-in! coll [k ...] val): sets the value at the path in place. Dicts, vectors and mutable structs on the path are changed; nil and immutable structs are rebuilt and stored back in their parent."
+function assoc_in!(m, ks, v)
+    p = _path(ks)
+    Base.length(p) == 1 && return assoc!(m, p[1], v)
+    child = _parent._get(m, p[1])
+    if Base.ismutabletype(typeof(child))
+        assoc_in!(child, p[2:end], v)
+    else
+        assoc!(m, p[1], assoc_in(child, p[2:end], v))
+    end
+    m
+end
+
+"(update-in! coll [k ...] f args...): like update-in, but changes coll in place and returns it."
+update_in!(m, ks, f, args...) = assoc_in!(m, ks, f(get_in(m, ks), args...))
 "(dissoc dict key ...): a copy of the Dict without the keys."
 dissoc(d::AbstractDict, ks...) = (e = Base.copy(d); for k in ks; Base.delete!(e, k); end; e)
 dissoc(::Nothing, ks...) = nothing

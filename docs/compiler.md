@@ -43,7 +43,12 @@ across calls to keep definitions. Invalid-form errors are `CompileError`.
   field is an `ArgumentError`.
   `assoc!` does the same **in place** on a `Dict`, a vector or a mutable struct (it returns the
   collection; an immutable struct is an error: use `(setf a (assoc a ...))`). `(update coll key f args...)`
-  is `(assoc coll key (f old args...))`, and `update!` is its in-place twin.
+    is `(assoc coll key (f old args...))`, and `update!` is its in-place twin.
+    The nested versions take a vector of keys and work through Dicts, vectors and structs, mixed:
+    `(get-in a [:pos :x])`, `(assoc-in a [:pos :x] 1)` and `(update-in a [:pos :x] + 1)` return a
+    copy (every level of the path is copied; a missing level is a `Dict`), and `assoc-in!` and
+    `update-in!` change `a` in place. In place, an immutable struct or `nil` on the path is rebuilt
+    and stored back in its parent, so the root must be mutable (a `Dict`, a vector or a mutable struct).
 - `[...]` and `#nA(...)` become a vector and a matrix; `{...}` becomes a `Dict`.
 
 ## Clojure syntax

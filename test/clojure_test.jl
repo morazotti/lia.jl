@@ -172,4 +172,34 @@ using Lia
         @test ev("(let [p (make-pt :x 1 :y 2)] (update! p :x * 5) (get p :x))", env) == 5
         @test ev("(get (update (make-item :type :a :name 1) :name inc) :name)", env) == 2
     end
+    @testset "get-in, assoc-in, update-in and the in-place versions" begin
+        env = Lia.new_env()
+        ev("(defstruct (pt (:mutable t)) x y)", env)
+        ev("(defstruct item name pos)", env)
+        ev("(defstruct (box (:mutable t)) it)", env)
+        @test ev("(get-in {:a {:b 1}} [:a :b])", env) == 1
+        @test ev("(get-in {:a {:b 1}} [:a :c] 7)", env) == 7
+        @test ev("(get-in {:a [10 20]} [:a 2])", env) == 20
+        @test ev("(get-in (make-item :name \"n\" :pos (make-pt :x 1 :y 2)) [:pos :y])", env) == 2
+        @test ev("(get-in nil [:a])", env) === nothing
+        # assoc-in / update-in copy every level of the path
+        @test ev("(assoc-in {:a {:b 1}} [:a :b] 2)", env) == Dict(:a => Dict(:b => 2))
+        @test ev("(assoc-in nil [:a :b] 1)", env) == Dict(:a => Dict(:b => 1))
+        @test ev("(let [m {:a {:b 1}}] (assoc-in m [:a :b] 2) (get-in m [:a :b]))", env) == 1
+        @test ev("(update-in {:a {:n 1}} [:a :n] + 10)", env) == Dict(:a => Dict(:n => 11))
+        @test ev("(assoc-in [[1 2] [3 4]] [2 1] 9)", env) == [[1, 2], [9, 4]]
+        # structs, immutable and mutable, mixed with Dicts
+        @test ev("(let [i (make-item :name \"n\" :pos (make-pt :x 1 :y 2))] (get-in (assoc-in i [:pos :y] 9) [:pos :y]))", env) == 9
+        @test ev("(let [i (make-item :name \"n\" :pos (make-pt :x 1 :y 2))] (assoc-in i [:pos :y] 9) (get-in i [:pos :y]))", env) == 2   # the original is untouched
+        @test ev("(get-in (update-in {:p (make-pt :x 1 :y 2)} [:p :x] * 5) [:p :x])", env) == 5
+        @test_throws ArgumentError ev("(assoc-in (make-item :name 1 :pos 2) [:nope :x] 1)", env)
+        @test_throws ArgumentError ev("(assoc-in {:a 1} [] 1)", env)
+        # the in-place versions
+        @test ev("(let [m {:a {:b 1}}] (assoc-in! m [:a :b] 2) (get-in m [:a :b]))", env) == 2
+        @test ev("(let [m {:a {:n 1}}] (update-in! m [:a :n] inc) (get-in m [:a :n]))", env) == 2
+        @test ev("(let [b (make-box :it (make-pt :x 1 :y 2))] (assoc-in! b [:it :x] 7) (get-in b [:it :x]))", env) == 7
+        # an immutable struct inside a mutable parent is rebuilt and stored back
+        @test ev("(let [m {:i (make-item :name \"n\" :pos 1)}] (assoc-in! m [:i :pos] 5) (get-in m [:i :pos]))", env) == 5
+        @test ev("(let [m {:a 1}] (eq (assoc-in! m [:b] 2) m))", env) === true
+    end
 end
