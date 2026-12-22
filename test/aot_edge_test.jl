@@ -298,15 +298,31 @@ end
             @test err isa Lia.FileError
             @test occursin(":reload", sprint(showerror, err.inner))
 
-            # a library outside the folder of the entry file has no place in the output
-            _wr(d, "lib/outside.lia", "(ns outside)\n")
-            _wr(d, "app/main.lia", "(ns main (:require outside))\n")
-            withenv("LIA_PATH" => joinpath(d, "lib")) do
-                err = _compile_err(joinpath(d, "app"))
-                @test err isa Lia.FileError
-                @test occursin("outside", sprint(showerror, err.inner))
-            end
+            # a `load` outside the folder of the entry file still has no place in the output
+            _wr(d, "elsewhere.lia", "(defn e [] 1)\n")
+            _wr(d, "app/main.lia", "(load \"../elsewhere\")\n")
+            err = _compile_err(joinpath(d, "app"))
+            @test err isa Lia.FileError
+            @test occursin("outside", sprint(showerror, err.inner))
             @test !isfile(joinpath(d, "app", "out", "main.jl"))
+        end
+    end
+
+    @testset "a library found outside the folder of the entry file (LIA_PATH, lib/ of the installation)" begin
+        mktempdir() do d
+            _wr(d, "shared/my/ext.lia", "(ns my.ext)\n(println \"ext\")\n(defn twice [x] (* 2 x))\n(defmacro tw [x] `(* 2 ~x))\n")
+            _wr(d, "app/main.lia", "(ns main (:require [my.ext :as e :refer [tw]]))\n(println (e/twice 4) (tw 5))\n")
+            withenv("LIA_PATH" => joinpath(d, "shared")) do
+                res = compile_lisp(joinpath(d, "app", "main.lia"); out=joinpath(d, "build", "main.jl"))
+                @test sort(basename.(res.written)) == ["ext.jl", "main.jl"]
+                @test isfile(joinpath(d, "build", "_lib", "my", "ext.jl"))
+                # nothing to search at run time: the sources are gone and so is LIA_PATH
+                mkpath(joinpath(d, "moved"))
+                mv(joinpath(d, "build"), joinpath(d, "moved", "build"))
+                rm(joinpath(d, "shared"); recursive=true)
+                rm(joinpath(d, "app"); recursive=true)
+            end
+            @test Lia._isolated_namespaces(() -> _aot_out(joinpath(d, "moved", "build", "main.jl"))) == "ext\n810\n"
         end
     end
 end

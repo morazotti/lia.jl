@@ -61,13 +61,17 @@ O `.jl` guarda o que o `ns` faz e o registro de namespaces o encontra pelo nome.
 - `lia compile` trabalha com um registro de namespaces vazio e devolve o do
   processo ao terminar: o que o programa define na compilação não vaza, e um
   namespace já carregado no processo não esconde o arquivo da biblioteca.
+- Uma biblioteca achada fora do diretório da entrada (`LIA_PATH`, ou o `lib/` da
+  instalação, como `symbolic`) também compila: o `.jl` dela vai para `_lib/` sob o
+  diretório de `-o`, pelo nome do namespace (`symbolic` vira `_lib/symbolic.jl`).
+  O que a biblioteca faz ao carregar (`symbolic` instala o Symbolics se faltar)
+  acontece quando o `.jl` carrega, como no interpretador.
 
 ## Limitações
 
-- Uma biblioteca fora do diretório do arquivo de entrada dá erro de compilação,
-  como um `(load ...)` fora dele: o `.jl` dela não teria onde ficar. Vale para
-  `LIA_PATH` e para o `lib/` da instalação (`symbolic`); para usar uma, copie o
-  `.lia` para baixo do diretório da entrada.
+- Um `(load ...)` fora do diretório do arquivo de entrada dá erro de compilação: o
+  `.jl` dele não teria onde ficar. (Uma biblioteca de `require` não tem esse limite,
+  veja acima.)
 - `(require ... :reload)` dá erro de compilação. Um `(require ...)` que não está
   no topo (dentro de `defun`, `let`...) continua resolvido em tempo de execução,
   procurando o `.lia`.

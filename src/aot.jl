@@ -111,6 +111,14 @@ function _out_path(ctx::AotCtx, real::String)
     joinpath(ctx.outdir, splitext(rel)[1] * ".jl")
 end
 
+# Where the .jl of the library `lib` (file `real`) goes: as `_out_path` for one under the entry
+# file's directory; one found elsewhere (`LIA_PATH`, the `lib/` of the installation) goes to
+# `_lib/` under the output, by namespace name.
+function _lib_out_path(ctx::AotCtx, real::String, lib::Symbol)
+    startswith(relpath(real, ctx.root), "..") || return _out_path(ctx, real)
+    joinpath(ctx.outdir, "_lib", replace(String(lib), '.' => '/') * ".jl")
+end
+
 # `include_lisp` evaluates in its module, which has no namespace registry at load time: a
 # namespace that needs a library is not supported there.
 function _check_no_require(f)
@@ -234,7 +242,7 @@ function _compile_requires!(ctx::AotCtx, real::String, f, out::String, srcs::Vec
         dep in ctx.stack && throw(CompileError("require: cycle: $(basename(dep)) is being loaded"))
         env0 = ctx.env
         ctx.env = new_env()
-        depout = try _compile_file!(ctx, path, _out_path(ctx, dep)) finally ctx.env = env0 end
+        depout = try _compile_file!(ctx, path, _lib_out_path(ctx, dep, lib)) finally ctx.env = env0 end
         haskey(NAMESPACES, lib) ||
             throw(CompileError("require: $(basename(path)) did not define the namespace $lib (it starts with `(ns $lib)`?)"))
         append!(srcs, ctx.deps[dep])
