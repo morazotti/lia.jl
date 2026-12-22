@@ -25,11 +25,22 @@ end
 
 _wr(dir, rel, s) = (mkpath(dirname(joinpath(dir, rel))); write(joinpath(dir, rel), s))
 
-# Compiles `main.lisp` from `dir` and checks that the .jl prints the same as the interpreter.
+# Compiles `main.lisp` from `dir` and checks that the .jl prints the same as the interpreter. Each
+# runs on an empty namespace registry, as in a process of its own.
 function _same(dir; main="main.lisp")
     res = compile_lisp(joinpath(dir, main); out=joinpath(dir, "out", splitext(main)[1] * ".jl"))
-    @test _aot_out(res.out) == _lisp_out(joinpath(dir, main))
+    aot = Lia._isolated_namespaces(() -> _aot_out(res.out))
+    @test aot == Lia._isolated_namespaces(() -> _lisp_out(joinpath(dir, main)))
     res
+end
+
+# What `compile_lisp` throws for `main`, or nothing.
+function _compile_err(dir; main="main.lia")
+    try
+        compile_lisp(joinpath(dir, main); out=joinpath(dir, "out", splitext(main)[1] * ".jl")); nothing
+    catch e
+        e
+    end
 end
 
 @testset "AOT: ns" begin
@@ -56,25 +67,125 @@ end
         end
     end
 
-    # (:require ...) needs the libraries compiled too: not yet, and it says so
-    @testset ":require, :use and :require-jl in ns, and a top-level require, are a clear error" begin
-        for (src, what) in [("(ns main (:require [util :as u]))\n(println 1)\n", ":require"),
-                            ("(ns main (:use util))\n(println 1)\n", ":use"),
-                            ("(ns main (:require-jl Statistics))\n(println 1)\n", ":require-jl"),
-                            ("(require 'util)\n(println 1)\n", "require")]
-            mktempdir() do d
-                _wr(d, "util.lia", "(ns util)\n(defn f [] 1)\n")
+    @testset "a library of :require, :use and a top-level require is compiled to a .jl of its own" begin
+        for (what, src) in [(":require", "(ns main (:require [my.util :as u]))\n(println \"main\")\n"),
+                            (":use", "(ns main (:use my.util))\n(println \"main\")\n"),
+                            ("require", "(require 'my.util)\n(println \"main\")\n"),
+                            ("require with :as", "(require '[my.util :as u])\n(println \"main\")\n")]
+            @testset "$what" begin mktempdir() do d
+                _wr(d, "my/util.lia", "(ns my.util)\n(println \"util\")\n")
                 _wr(d, "main.lia", src)
-                err = try
-                    compile_lisp(joinpath(d, "main.lia"); out=joinpath(d, "out", "main.jl")); nothing
-                catch e
-                    e
-                end
-                @test err isa Lia.FileError
-                @test occursin(what, sprint(showerror, err.inner))
-                @test occursin("not supported", sprint(showerror, err.inner))
-                @test !isfile(joinpath(d, "out", "main.jl"))
+                res = _same(d; main="main.lia")
+                @test sort(basename.(res.written)) == ["main.jl", "util.jl"]
+                @test isfile(joinpath(d, "out", "my", "util.jl"))
+                # the library is loaded before the form that needs it
+                txt = read(res.out, String)
+                @test occursin("# lia-out $(joinpath(d, "out", "my", "util.jl"))", txt)
+                @test findfirst("Base.include", txt).start < findfirst("println(\"main\")", txt).start
+                @test Lia._isolated_namespaces(() -> _aot_out(res.out)) == "util\nmain\n"
+            end end
+        end
+    end
+
+    @testset "a library required twice runs once, as in the interpreter" begin
+        mktempdir() do d
+            _wr(d, "util.lia", "(ns util)\n(println \"util\")\n")
+            _wr(d, "other.lia", "(ns other (:require util))\n(println \"other\")\n")
+            _wr(d, "main.lia", "(ns main (:require util))\n(load \"other\")\n(require 'util)\n(println \"main\")\n")
+            _same(d; main="main.lia")
+            @test Lia._isolated_namespaces(() -> _aot_out(joinpath(d, "out", "main.jl"))) == "util\nother\nmain\n"
+        end
+    end
+
+    @testset "a library requires another: dependencies first, in order" begin
+        mktempdir() do d
+            _wr(d, "a.lia", "(ns a (:require [b]))\n(println \"a\")\n")
+            _wr(d, "b.lia", "(ns b)\n(println \"b\")\n")
+            _wr(d, "main.lia", "(ns main (:require [a]))\n(println \"main\")\n")
+            _same(d; main="main.lia")
+            @test Lia._isolated_namespaces(() -> _aot_out(joinpath(d, "out", "main.jl"))) == "b\na\nmain\n"
+        end
+    end
+
+    @testset "the .jl runs from another folder and without the sources" begin
+        mktempdir() do d
+            _wr(d, "src/my/util.lia", "(ns my.util)\n(println \"util\")\n")
+            _wr(d, "src/main.lia", "(ns main (:require [my.util]))\n(println \"main\")\n")
+            res = compile_lisp(joinpath(d, "src", "main.lia"); out=joinpath(d, "build", "main.jl"))
+            mkpath(joinpath(d, "moved"))
+            mv(joinpath(d, "build"), joinpath(d, "moved", "build"))
+            rm(joinpath(d, "src"); recursive=true)
+            @test Lia._isolated_namespaces(() -> _aot_out(joinpath(d, "moved", "build", "main.jl"))) == "util\nmain\n"
+        end
+    end
+
+    @testset "invalidation follows the libraries" begin
+        mktempdir() do d
+            _wr(d, "util.lia", "(ns util)\n(println \"one\")\n")
+            _wr(d, "main.lia", "(ns main (:require util))\n(println \"main\")\n")
+            out = joinpath(d, "out", "main.jl")
+            run() = compile_lisp(joinpath(d, "main.lia"); out)
+            @test sort(basename.(run().written)) == ["main.jl", "util.jl"]
+            @test isempty(run().written)   # up to date
+            # the library changes: the entry is rebuilt too
+            _wr(d, "util.lia", "(ns util)\n(println \"two\")\n")
+            @test sort(basename.(run().written)) == ["main.jl", "util.jl"]   # the entry's header holds the library's hash
+            @test Lia._isolated_namespaces(() -> _aot_out(out)) == "two\nmain\n"
+            # the library's .jl is gone
+            rm(joinpath(d, "out", "util.jl"))
+            @test "util.jl" in basename.(run().written)
+            @test Lia._isolated_namespaces(() -> _aot_out(out)) == "two\nmain\n"
+        end
+    end
+
+    @testset "the compiler leaves the host's namespaces alone and is not fooled by them" begin
+        mktempdir() do d
+            _wr(d, "util.lia", "(ns util)\n(println \"util\")\n")
+            _wr(d, "main.lia", "(ns main (:require util))\n")
+            Lia._isolated_namespaces() do
+                stale = Lia.ns_env(:util)   # a namespace of that name is already loaded in the host
+                res = compile_lisp(joinpath(d, "main.lia"); out=joinpath(d, "out", "main.jl"))
+                @test "util.jl" in basename.(res.written)
+                @test Lia.NAMESPACES[:util] === stale
+                @test !haskey(Lia.NAMESPACES, :main)
             end
+        end
+    end
+
+    @testset "errors in :require are clear and write nothing" begin
+        mktempdir() do d
+            _wr(d, "main.lia", "(ns main (:require nowhere))\n")
+            err = _compile_err(d)
+            @test err isa Lia.FileError
+            @test occursin("cannot find namespace nowhere", sprint(showerror, err.inner))
+
+            _wr(d, "wrong.lia", "(ns not-wrong)\n")
+            _wr(d, "main.lia", "(ns main (:require wrong))\n")
+            err = _compile_err(d)
+            @test err isa Lia.FileError
+            @test occursin("did not define the namespace wrong", sprint(showerror, err.inner))
+
+            _wr(d, "ca.lia", "(ns ca (:require cb))\n")
+            _wr(d, "cb.lia", "(ns cb (:require ca))\n")
+            _wr(d, "main.lia", "(ns main (:require ca))\n")
+            err = _compile_err(d)
+            @test err isa Lia.FileError
+            @test occursin("cycle", sprint(showerror, err.inner))
+
+            _wr(d, "main.lia", "(require 'ca :reload)\n")
+            err = _compile_err(d)
+            @test err isa Lia.FileError
+            @test occursin(":reload", sprint(showerror, err.inner))
+
+            # a library outside the folder of the entry file has no place in the output
+            _wr(d, "lib/outside.lia", "(ns outside)\n")
+            _wr(d, "app/main.lia", "(ns main (:require outside))\n")
+            withenv("LIA_PATH" => joinpath(d, "lib")) do
+                err = _compile_err(joinpath(d, "app"))
+                @test err isa Lia.FileError
+                @test occursin("outside", sprint(showerror, err.inner))
+            end
+            @test !isfile(joinpath(d, "app", "out", "main.jl"))
         end
     end
 end

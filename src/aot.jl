@@ -71,19 +71,68 @@ function _out_path(ctx::AotCtx, real::String)
     joinpath(ctx.outdir, splitext(rel)[1] * ".jl")
 end
 
-# `(ns x (:require ...))` and a top-level `(require ...)` need the libraries compiled too, which
-# `lia compile` does not do yet: a clear error at compile time, not a broken .jl.
+# `include_lisp` evaluates in its module, which has no namespace registry at load time: a
+# namespace that needs a library is not supported there.
 function _check_no_require(f)
     _islist(f) && !isempty(f.args) || return
     h = f.args[1]
-    h === :require && throw(CompileError("compile: (require ...) is not supported by lia compile yet"))
+    h === :require && throw(CompileError("compile: (require ...) is not supported by include_lisp"))
     h === :ns || return
     for c in f.args[3:end]
         _islist(c) && !isempty(c.args) && c.args[1] isa QuoteNode &&
             c.args[1].value in (:require, :use, Symbol("require-jl")) &&
-            throw(CompileError("compile: (ns ... (:$(c.args[1].value) ...)) is not supported by lia compile yet"))
+            throw(CompileError("compile: (ns ... (:$(c.args[1].value) ...)) is not supported by include_lisp"))
     end
 end
+
+# The libraries `f` loads: `(ns x (:require [lib :as a] lib) (:use lib))` and a top-level
+# `(require 'lib '[lib2 :refer [f]])`, in the order they are loaded.
+function _required_libs(f)
+    _islist(f) && !isempty(f.args) || return Symbol[]
+    specs = Any[]
+    if f.args[1] === :require
+        for s in f.args[2:end]
+            _kw(s) === :reload && throw(CompileError("compile: (require ... :reload) is not supported by lia compile"))
+            push!(specs, s)
+        end
+    elseif f.args[1] === :ns
+        for c in f.args[3:end]
+            _islist(c) && !isempty(c.args) && _kw(c.args[1]) in (:require, :use) && append!(specs, c.args[2:end])
+        end
+    end
+    libs = Symbol[]
+    for s in specs   # a malformed spec is reported when the form is compiled
+        s = _ns_unquote(s)
+        lib = s isa AbstractVector && !isempty(s) ? s[1] : s
+        lib isa Symbol && push!(libs, lib)
+    end
+    libs
+end
+
+# The `include` of `depout` (the .jl of a file) from `out`, relative to where `out` is.
+_include_expr(depout::String, out::String) =
+    Expr(:call, _R(Base, :include), :(@__MODULE__), Expr(:call, :joinpath, :(@__DIR__), relpath(depout, dirname(out))))
+
+# Compiles the libraries `f` requires, each to its own .jl, and adds their `include` to `body`
+# (before `f` itself, which finds the namespaces registered). As `require`, a namespace that is
+# already loaded is not loaded again, and a library starts in an environment of its own.
+function _compile_requires!(ctx::AotCtx, real::String, f, out::String, srcs::Vector{String}, body::Vector{String})
+    for lib in _required_libs(f)
+        haskey(NAMESPACES, lib) && continue
+        push!(LOADING, real)   # a library is searched from the folder of the file that requires it
+        path = try _ns_file_or_throw(lib) finally pop!(LOADING) end
+        dep = realpath(path)
+        dep in ctx.stack && throw(CompileError("require: cycle: $(basename(dep)) is being loaded"))
+        env0 = ctx.env
+        ctx.env = new_env()
+        depout = try _compile_file!(ctx, path, _out_path(ctx, dep)) finally ctx.env = env0 end
+        haskey(NAMESPACES, lib) ||
+            throw(CompileError("require: $(basename(path)) did not define the namespace $lib (it starts with `(ns $lib)`?)"))
+        append!(srcs, ctx.deps[dep])
+        push!(body, string(_include_expr(depout, out)))
+    end
+end
+
 function _compile_file!(ctx::AotCtx, path::String, out::String)
     real = realpath(path)
     haskey(ctx.done, real) && return ctx.done[real]
@@ -110,19 +159,13 @@ function _compile_file!(ctx::AotCtx, path::String, out::String)
                     dep === nothing && throw(CompileError("load: file not found: $(f.args[2]) (searched in $dir)"))
                     depout = _compile_file!(ctx, dep, _out_path(ctx, realpath(dep)))
                     append!(srcs, ctx.deps[realpath(dep)])
-                    if ctx.inline
-                        append!(body, ctx.bodies[realpath(dep)])
-                    else
-                        rel = relpath(depout, dirname(out))
-                        push!(body, string(Expr(:call, _R(Base, :include), :(@__MODULE__),
-                                                Expr(:call, :joinpath, :(@__DIR__), rel))))
-                    end
+                    ctx.inline ? append!(body, ctx.bodies[realpath(dep)]) : push!(body, string(_include_expr(depout, out)))
                 else
-                    _check_no_require(f)
+                    ctx.inline ? _check_no_require(f) : _compile_requires!(ctx, real, f, out, srcs, body)
                     ex = compile_form(f, ctx.env)
                     Base.invokelatest(Core.eval, ctx.env.mod, ex)
                     push!(body, string(Base.remove_linenums!(_portable(ex, ctx.env.mod))))
-                    ctx.env = next_env(f, ctx.env)   # after (ns x) the forms are compiled in x
+                    ctx.inline || (ctx.env = next_env(f, ctx.env))   # after (ns x) the forms are compiled in x; include_lisp keeps defining in its module
                 end
             catch e
                 e isa InterruptException && rethrow()
@@ -202,7 +245,7 @@ function compile_lisp(src::AbstractString; out::AbstractString=splitext(src)[1] 
     real = realpath(src)
     ctx = AotCtx(new_env(), dirname(real), dirname(out), String[], Dict{String,String}(),
                  Dict{String,Vector{String}}(), res, false, Dict{String,Vector{String}}())
-    _compile_file!(ctx, String(src), out)
+    _isolated_namespaces(() -> _compile_file!(ctx, String(src), out))   # the registry the program builds is not the host's
     res
 end
 

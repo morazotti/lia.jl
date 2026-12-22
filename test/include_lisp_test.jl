@@ -35,5 +35,30 @@ using Lia
             @test err isa Lia.CompileError
             @test occursin("ruim.lisp", err.msg)
         end
+
+        @testset "ns does not move the definitions out of the module" begin
+            write(joinpath(tmp, "nsfile.lia"), "(ns inc-lisp-ns)\n(defn g [] 41)\n(def kk 3)\n")
+            m = Module(:HostNs)
+            Core.eval(m, :(using Lia))
+            Lia._isolated_namespaces() do
+                Lia.include_lisp(m, joinpath(tmp, "nsfile"))
+            end
+            @test Core.eval(m, :(g())) == 41
+            @test Core.eval(m, :(kk)) == 3
+        end
+
+        @testset "a library needs a registry the module does not have: a clear error" begin
+            write(joinpath(tmp, "libns.lia"), "(ns inc-lib-ns)\n")
+            for (src, what) in [("(ns inc-main (:require [inc-lib-ns :as u]))\n", ":require"),
+                                ("(ns inc-main (:use inc-lib-ns))\n", ":use"),
+                                ("(ns inc-main (:require-jl Statistics))\n", ":require-jl"),
+                                ("(require 'inc-lib-ns)\n", "require")]
+                write(joinpath(tmp, "needs.lia"), src)
+                err = try Lia.include_lisp(Module(:HostReq), joinpath(tmp, "needs")) catch e e end
+                @test err isa Lia.CompileError
+                @test occursin(what, err.msg)
+                @test occursin("not supported by include_lisp", err.msg)
+            end
+        end
     end
 end

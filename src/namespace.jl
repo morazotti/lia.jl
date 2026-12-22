@@ -78,12 +78,18 @@ function _ns_file(lib::Symbol)
     nothing
 end
 
-# Loads the namespace `lib` (once, unless `reload`) and returns its environment.
-function _require_lib(lib::Symbol; reload::Bool=false)
-    haskey(NAMESPACES, lib) && !reload && return NAMESPACES[lib]
+# The file of the namespace `lib`, or a CompileError that lists where it was looked for.
+function _ns_file_or_throw(lib::Symbol)
     path = _ns_file(lib)
     path === nothing && throw(CompileError(
         "require: cannot find namespace $lib (looked for $(replace(String(lib), '.' => '/')).lia in $(join(_ns_roots(), ", ")))"))
+    path
+end
+
+# Loads the namespace `lib` (once, unless `reload`) and returns its environment.
+function _require_lib(lib::Symbol; reload::Bool=false)
+    haskey(NAMESPACES, lib) && !reload && return NAMESPACES[lib]
+    path = _ns_file_or_throw(lib)
     real = realpath(path)
     if real in LOADING
         throw(CompileError("require: cycle: $(basename(real)) is being loaded"))
@@ -97,6 +103,21 @@ function _require_lib(lib::Symbol; reload::Bool=false)
     haskey(NAMESPACES, lib) ||
         throw(CompileError("require: $(basename(path)) did not define the namespace $lib (it starts with `(ns $lib)`?)"))
     NAMESPACES[lib]
+end
+
+"""
+Runs `f()` with an empty namespace registry (and no aliases) and puts the previous one back
+afterwards: what `f` defines does not leak out, and what was loaded before does not hide a file.
+"""
+function _isolated_namespaces(f)
+    nss, aliases = copy(NAMESPACES), copy(NS_ALIASES)
+    empty!(NAMESPACES); empty!(NS_ALIASES)
+    try
+        f()
+    finally
+        empty!(NAMESPACES); merge!(NAMESPACES, nss)
+        empty!(NS_ALIASES); merge!(NS_ALIASES, aliases)
+    end
 end
 
 # ---- refer ------------------------------------------------------------------------------
@@ -164,6 +185,7 @@ function _ns_runtime(name::Symbol, clauses::Base.RefValue)
     env = ns_env(name)
     for c in clauses[]
         c isa AbstractString && continue
+        c isa Vector && (c = Expr(:list, c...))   # `lia compile` delivers a quoted list as a Vector{Any}
         _islist(c) && !isempty(c.args) && c.args[1] isa QuoteNode ||
             throw(CompileError("ns: invalid clause $(print_str(c))"))
         kw = c.args[1].value
