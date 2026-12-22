@@ -2,7 +2,8 @@
 
     lia compile src/main.lisp -o build/main.jl
 
-Gera um módulo `.jl` por arquivo `.lisp` (a unidade é o arquivo; não há `ns`).
+Gera um módulo `.jl` por arquivo `.lisp`. Os namespaces (`ns`, `require`) também
+compilam: veja [`ns` e `require`](#ns-e-require).
 Sem `-o`, a saída fica ao lado da fonte (`main.jl`).
 
 Para cada `.jl` gravado, imprime `compilado CAMINHO`; se nada precisou mudar,
@@ -36,8 +37,40 @@ recompilar o `.lisp`.
   se regrava o `.jl` cujo texto mudou.
 - Erros saem como `arquivo:linha: mensagem`; ciclos de `load` são detectados.
 
+## `ns` e `require`
+
+    (ns main (:require [my.util :as u :refer [double]]))
+    (println (u/double 4) (double 5))
+
+Um arquivo com `ns` compila como roda: as formas que vêm depois de `(ns x ...)` (ou de
+`(in-ns 'x)`) vão para o módulo do namespace `x`, e `u/f`, `:as`, `:refer` e `:use` valem.
+O `.jl` guarda o que o `ns` faz e o registro de namespaces o encontra pelo nome.
+
+- As bibliotecas de `(:require ...)`, `(:use ...)` e de um `(require ...)` de topo
+  também são compiladas, cada uma no seu `.jl`, que espelha o caminho do `.lia`
+  sob o diretório de `-o` (`my/util.lia` vira `my/util.jl`), e incluídas antes
+  da forma que as pede. Como em `require`, uma biblioteca roda uma vez só e começa
+  num ambiente próprio, e dois namespaces podem se requerer mutuamente
+  (`(require ...)` sem `ns` em volta não: dá erro de ciclo).
+- O `.jl` carrega de outro diretório e sem os `.lia`: nenhum arquivo é procurado
+  em tempo de execução.
+- A invalidação é a de `load`: o cabeçalho do `.jl` guarda também o hash das
+  bibliotecas, e mudar uma delas recompila o grafo.
+- Uma macro de biblioteca só existe em tempo de compilação: a que o `:refer` traz
+  já foi expandida, e o nome dela sai do `:refer` do `.jl`.
+- `lia compile` trabalha com um registro de namespaces vazio e devolve o do
+  processo ao terminar: o que o programa define na compilação não vaza, e um
+  namespace já carregado no processo não esconde o arquivo da biblioteca.
+
 ## Limitações
 
+- Uma biblioteca fora do diretório do arquivo de entrada dá erro de compilação,
+  como um `(load ...)` fora dele: o `.jl` dela não teria onde ficar. Vale para
+  `LIA_PATH` e para o `lib/` da instalação (`symbolic`); para usar uma, copie o
+  `.lia` para baixo do diretório da entrada.
+- `(require ... :reload)` dá erro de compilação. Um `(require ...)` que não está
+  no topo (dentro de `defun`, `let`...) continua resolvido em tempo de execução,
+  procurando o `.lia`.
 - Um `(load ...)` fora do topo roda em execução com um ambiente novo: não vê as
   macros definidas nos arquivos compilados (elas só existem em tempo de
   compilação) e resolve o caminho pelo diretório de trabalho.
@@ -63,7 +96,9 @@ precompilação; o resultado fica no cache e o pacote carregado não paga reader
 nem compilador. Os `.lisp` entram como dependências da precompilação
 (`include_dependency`): editar um deles refaz o cache. As macros definidas nos
 `.lisp` valem entre eles, mas não para o código Julia do pacote. Exemplo:
-`examples/lia-demo`.
+`examples/lia-demo`. Aqui o `ns` não muda o destino das definições, que continuam
+no módulo do pacote, e `:require`, `:use`, `:require-jl` e `(require ...)` dão
+erro de compilação: o módulo carregado não tem registro de namespaces.
 
 ## Extensões `.lia` e `.lisp`
 

@@ -65,5 +65,6 @@ namespace that is already loading counts as loaded, so `a` and `b` can require e
 - Macros are not hygienic and quasiquote does not qualify symbols (unlike Clojure's syntax-quote): a macro
   used from another namespace that expands into a call to one of its own helpers must write the helper
   qualified, `` `(my.util/helper ~x) ``.
-- `lia compile` does not support `ns` with `:require` or `require` (the output is one Julia module per file).
+- `lia compile` compiles files with `ns` and `require`, each library to its own `.jl`; a library outside the
+  directory of the entry file is an error (see [aot.md](aot.md#ns-e-require)).
 - A file loaded with `(load "x")` shares the namespace of the file that loads it.

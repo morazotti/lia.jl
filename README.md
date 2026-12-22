@@ -230,7 +230,8 @@ See [docs/compiler.md](docs/compiler.md).
 
 `(ns my.app (:require [my.util :as u :refer [f]]))`, `(in-ns 'x)` and `(require ...)`; `u/f` is the name
 `f` of the namespace `my.util`. A namespace is a Julia module and `require` loads `my/util.lia`.
-Details in [docs/namespaces.md](docs/namespaces.md).
+`lia compile` compiles them too, one `.jl` per file. Details in [docs/namespaces.md](docs/namespaces.md)
+and [docs/aot.md](docs/aot.md).
 
 ### Broadcasting
 

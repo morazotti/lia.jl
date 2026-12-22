@@ -16,7 +16,7 @@
 #
 # Not supported yet: `:import`, prefix lists in `:require`, private names (`defn-` is public),
 # syntax-quote qualification (macros are non-hygienic: write `my.util/helper` in a macro that
-# is used from another namespace), `lia compile` of files with `ns`.
+# is used from another namespace).
 
 "The namespaces: name -> environment (a module of its own)."
 const NAMESPACES = Dict{Symbol,CEnv}()
