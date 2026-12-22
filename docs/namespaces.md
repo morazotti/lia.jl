@@ -66,5 +66,5 @@ namespace that is already loading counts as loaded, so `a` and `b` can require e
   used from another namespace that expands into a call to one of its own helpers must write the helper
   qualified, `` `(my.util/helper ~x) ``.
 - `lia compile` compiles files with `ns` and `require`, each library to its own `.jl`, the bundled `lib/`
-  ones (`symbolic`) included (see [aot.md](aot.md#ns-e-require)).
+  ones (`symbolic`) included (see [aot.md](aot.md#ns-and-require)).
 - A file loaded with `(load "x")` shares the namespace of the file that loads it.

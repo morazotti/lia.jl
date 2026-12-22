@@ -127,22 +127,22 @@ another arity only adds a method.
 
 ## Type stability
 
-Com vetores de eltype concreto, as funções de sequência e aritmética do Prelude
-têm retorno inferido concreto (`mapcar`, `mapcan`, `filter`, `reduce`, `aref`,
-`elt`, `subseq`, `rest`, `reverse`, `append`, `sort`, `mean`...), verificado com
-`@inferred` em `test/core_inference_test.jl`. Funções que podem devolver nil
-(`first`, `last`, `find`, `position`, `member`) inferem `Union{Nothing,T}`, que o
-Julia especializa sem custo. `(reduce f seq :initial-value v)` e
-`:from-end` com um só par palavra-chave também são estáveis. Benchmark:
-`julia --project=. bench/prelude_bench.jl` (Vector{Float64} vs Vector{Any}, 100 mil
-elementos: de 2× a ~270× mais rápido).
+With vectors of a concrete eltype, the Prelude's sequence and arithmetic
+functions have a concrete inferred return type (`mapcar`, `mapcan`, `filter`,
+`reduce`, `aref`, `elt`, `subseq`, `rest`, `reverse`, `append`, `sort`,
+`mean`...), checked with `@inferred` in `test/core_inference_test.jl`. Functions
+that can return nil (`first`, `last`, `find`, `position`, `member`) infer
+`Union{Nothing,T}`, which Julia specializes at no cost. `(reduce f seq
+:initial-value v)` and `:from-end` with a single keyword pair are stable too.
+Benchmark: `julia --project=. bench/prelude_bench.jl` (Vector{Float64} vs
+Vector{Any}, 100 thousand elements: from 2× to ~270× faster).
 
-Limites:
+Limits:
 
-- A inferência de `reduce` só vale com a palavra-chave escrita literalmente
-  (`:initial-value` ou `:from-end`), e com um único par.
-- Se o `:initial-value` tem tipo diferente do eltype (`Vector{Int}` com `0.5`), o
-  resultado infere uma `Union` pequena (`Union{Float64,Int64}`), não `Any`.
-  `:from-end` também infere uma `Union` pequena.
-- Em vetor `Vector{Any}` não há o que inferir: o ganho vem de usar vetores
-  tipados.
+- The inference for `reduce` only holds with the keyword written literally
+  (`:initial-value` or `:from-end`), and with a single pair.
+- If the `:initial-value` has a type different from the eltype (`Vector{Int}`
+  with `0.5`), the result infers a small `Union` (`Union{Float64,Int64}`), not
+  `Any`. `:from-end` also infers a small `Union`.
+- With a `Vector{Any}` there is nothing to infer: the gain comes from using
+  typed vectors.

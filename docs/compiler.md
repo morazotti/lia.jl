@@ -645,7 +645,7 @@ Base.Math:pi                ; a value in a module
   with the name and, when known, the module:
 
   ```
-  UndefinedSymbolError: símbolo indefinido: nao_definida (em Main)
+  UndefinedSymbolError: undefined symbol: undefined_name (in Main)
   ```
 
   The name is shown in snake_case, as Julia sees it. Julia's own errors

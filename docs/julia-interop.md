@@ -26,7 +26,7 @@ Base.Math:pi             ;=> π
 (see [defgeneric and defmethod](compiler.md#defgeneric-and-defmethod)).
 
 A name that does not exist raises `UndefinedSymbolError`, naming the symbol and the
-module (`nope (em LinearAlgebra)`).
+module (`nope (in LinearAlgebra)`).
 
 ## Loading modules: `jl-require`
 

@@ -1,57 +1,64 @@
-# Inferência de tipos: Lia idiomática (L-id) x otimizada (L-opt)
 
-Investigação lead-margaret-qk9.7. Medido com 2M pontos `Pf` (x/y Float64), Lia
-idiomática sem `declare`.
+# Type inference: idiomatic Lia (L-id) vs optimized (L-opt)
 
-## Causa raiz
+Investigation lead-margaret-qk9.7. Measured with 2M `Pf` points (x/y Float64),
+idiomatic Lia without `declare`.
 
-A Lia não tem inferência própria: o código compilado é Julia, e o Julia infere
-bem dentro de cada função. A perda está só nas **fronteiras de container**:
-acumuladores e containers criados como `Vector{Any}` e valor inicial `Int` em
-`sum`. Não há perda no `:type` real de struct, nem em `dotimes`/`aref`.
+## Root cause
 
-| Medida | Tempo |
+Lia has no inference of its own: the compiled code is Julia, and Julia infers
+well inside each function. The loss is only at **container boundaries**:
+accumulators and containers created as `Vector{Any}`, and an `Int` initial value
+in `sum`. There is no loss in the real `:type` of a struct, nor in
+`dotimes`/`aref`.
+
+| Measurement | Time |
 |---|---|
-| construir com `loop ... collect` (Vector{Any}, 2M alocações, 60% GC) | 105 ms |
-| comprehension Julia equivalente | 8 ms |
-| `(narrow v)` sobre o Vector{Any} (dá Vector{Pf}) | 33 ms |
-| somar sobre Vector{Any} (`dolist`/`loop across`/`dotimes`+`aref`) | 47–106 ms |
-| somar sobre Vector{Pf}, sem `declare` | 1,8–3 ms |
+| build with `loop ... collect` (Vector{Any}, 2M allocations, 60% GC) | 105 ms |
+| equivalent Julia comprehension | 8 ms |
+| `(narrow v)` over the Vector{Any} (gives Vector{Pf}) | 33 ms |
+| sum over Vector{Any} (`dolist`/`loop across`/`dotimes`+`aref`) | 47–106 ms |
+| sum over Vector{Pf}, without `declare` | 1.8–3 ms |
 
-Os kwargs de `make-pf` (default `nothing`) não custam nada: o problema não é o
-construtor.
+The kwargs of `make-pf` (default `nothing`) cost nothing: the problem is not the
+constructor.
 
-## Pontos de perda
+## Where the loss happens
 
-1. `src/loop.jl` (`_accumulator!`): `collect`/`append` iniciam em `Any[]`.
-2. `make-array` (`src/core.jl`): sem `:initial-element` dá zeros Float64
-   (`setf aref` de struct estoura em `convert`); com `:initial-element` ignora
-   `:element-type` e usa `typeof(init)` (`nil` vira `Vector{Nothing}`).
-3. `loop sum`/`count` começam em `0` (Int): o acumulador vira `Union{Int,Float64}`.
-4. `defstruct` slot sem `:type` é `::Any` (floats boxed). **Não inferir** pelo
-   default: `setf` e construtor admitem outros tipos.
-5. `(push x place)` agora é forma especial e atribui ao place (qk9.12); cria um
-   vetor novo a cada chamada (`append`), então não substitui `push!` em laço quente.
+1. `src/loop.jl` (`_accumulator!`): `collect`/`append` start at `Any[]`.
+2. `make-array` (`src/core.jl`): without `:initial-element` it gives Float64
+   zeros (`setf aref` of a struct blows up in `convert`); with `:initial-element`
+   it ignores `:element-type` and uses `typeof(init)` (`nil` becomes
+   `Vector{Nothing}`).
+3. `loop sum`/`count` start at `0` (Int): the accumulator becomes
+   `Union{Int,Float64}`.
+4. A `defstruct` slot without `:type` is `::Any` (floats are boxed). **Do not
+   infer** from the default: `setf` and the constructor accept other types.
+5. `(push x place)` is now a special form and assigns to the place (qk9.12); it
+   creates a new vector on each call (`append`), so it does not replace `push!`
+   in a hot loop.
 
-## Proposta priorizada
+## Prioritized proposal
 
-- **P1** `loop collect/append` sem `Any[]`. **Feito só o (b)** (acumulador
-  `Union{}[]`, sem sizehint); o (a) comprehension não foi feito. Texto original: (a) laços simples (`for x in/across/
-  from-below` + `collect`, sem `while/until/return`): emitir comprehension, o
-  Julia infere o eltype (8 ms vs 105 ms). (b) caso geral: acumulador `Union{}[]`
-  com helper `_loop_push!` que alarga o tipo (33 ms, preserva `Vector{Pf}` quando
-  homogêneo); ao final, vazio vira `Any[]` para manter a semântica. Rever testes
-  que esperam `Vector{Any}`.
-- **P2** `loop sum/count`: inicializar com `zero(.)` do tipo do 1º termo (ou
-  acumulador `Union{}` + helper). Ganho pequeno (~1 ms em 2M), elimina a
-  instabilidade.
-- **P3** `make-array`: respeitar `:element-type` com ou sem `:initial-element`
-  (`Vector{T}(undef)`/`fill`). Sem ambos, manter Float64 e documentar.
-- **P4** (opcional) `(narrow v)` já existe: documentar como idioma de
-  L-id → L-opt e usar no harness como "L-id+narrow".
-- **P5** não fazer: inferir `:type` de slot pelo default.
+- **P1** `loop collect/append` without `Any[]`. **Only (b) is done** (accumulator
+  `Union{}[]`, no sizehint); (a), the comprehension, was not done. Original text:
+  (a) simple loops (`for x in/across/from-below` + `collect`, without
+  `while/until/return`): emit a comprehension, Julia infers the eltype (8 ms vs
+  105 ms). (b) general case: accumulator `Union{}[]` with a `_loop_push!` helper
+  that widens the type (33 ms, keeps `Vector{Pf}` when homogeneous); at the end,
+  an empty result becomes `Any[]` to keep the semantics. Review the tests that
+  expect `Vector{Any}`.
+- **P2** `loop sum/count`: initialize with `zero(.)` of the type of the 1st term
+  (or a `Union{}` accumulator + helper). Small gain (~1 ms in 2M), removes the
+  instability.
+- **P3** `make-array`: respect `:element-type` with or without
+  `:initial-element` (`Vector{T}(undef)`/`fill`). With neither, keep Float64 and
+  document it.
+- **P4** (optional) `(narrow v)` already exists: document it as the idiom for
+  L-id → L-opt and use it in the harness as "L-id+narrow".
+- **P5** do not do: infer a slot's `:type` from its default.
 
-## Meta
+## Goal
 
-Com P1, o build L-id cai de ~105 ms para ~10–35 ms (1–3x Julia) e a soma de
-70–170 ms para ~2 ms (empate), desde que o consumidor receba `Vector{Pf}`.
+With P1, the L-id build drops from ~105 ms to ~10–35 ms (1–3x Julia) and the sum
+from 70–170 ms to ~2 ms (a tie), as long as the consumer receives `Vector{Pf}`.
