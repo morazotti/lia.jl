@@ -81,7 +81,7 @@ end
                 # the library is loaded before the form that needs it
                 txt = read(res.out, String)
                 @test occursin("# lia-out $(joinpath(d, "out", "my", "util.jl"))", txt)
-                @test findfirst("Base.include", txt).start < findfirst("println(\"main\")", txt).start
+                @test findfirst("Base.include", txt).start < findfirst("println(", txt).start
                 @test Lia._isolated_namespaces(() -> _aot_out(res.out)) == "util\nmain\n"
             end end
         end
@@ -152,6 +152,127 @@ end
         end
     end
 
+    @testset "what a library defines is used through u/f, :refer and the full name" begin
+        mktempdir() do d
+            _wr(d, "my/util.lia", """
+                (ns my.util)
+                (defn double [x] (* 2 x))
+                (defn triple [x] (* 3 x))
+                (def answer 42)
+                (defn pair [] '(1 (2 3)))
+                (defstruct point x y)
+                (defn norm1 [p] (+ (abs (point-x p)) (abs (point-y p))))
+                """)
+            _wr(d, "main.lia", """
+                (ns main (:require [my.util :as u :refer [triple]]))
+                (println (u/double 4) (triple 5) u/answer my.util/answer)
+                (println (u/pair))
+                (println (u/norm1 (u/make-point :x -3 :y 4)))
+                (defn run [x] (+ (u/double x) (triple x)))
+                (println (run 2) (map u/double [1 2 3]))
+                """)
+            res = _same(d; main="main.lia")
+            @test Lia._isolated_namespaces(() -> _aot_out(res.out)) == "8154242\nAny[1, Any[2, 3]]\n7\n10[2, 4, 6]\n"
+        end
+    end
+
+    @testset "what :refer :all and :use bring in, macros expanded in the entry and not referred at load" begin
+        for (what, head) in [("ns :require", "(ns main (:require [util :as u :refer [dbl]]))"),
+                             ("ns :require with a function in :refer", "(ns main (:require [util :as u :refer [inc2 dbl]]))"),
+                             ("top-level require", "(require '[util :as u :refer [dbl inc2]])"),
+                             ("ns :require :refer :all", "(ns main (:require [util :refer :all]))"),
+                             ("top-level require :refer :all", "(require '[util :refer :all])"),
+                             ("ns :use", "(ns main (:use util))"),
+                             ("ns :use with :as", "(ns main (:use [util :as u]))")]
+            @testset "$what" begin mktempdir() do d
+                _wr(d, "util.lia", "(ns util)\n(defmacro twice [f] `(do ~f ~f))\n(defmacro dbl [x] `(* 2 ~x))\n(defn inc2 [x] (+ x 2))\n(def two 2)\n")
+                brings_all = occursin(":all", head) || occursin(":use", head)
+                _wr(d, "main.lia", head * "\n(println (dbl 4))\n" *
+                                   (occursin("inc2", head) || brings_all ? "(println (inc2 1))\n" : "") *
+                                   (brings_all ? "(println two)\n" : "") *
+                                   (occursin(":as u", head) ? "(u/twice (println \"x\"))\n(println (u/dbl 5) u/two)\n" : ""))
+                res = _same(d; main="main.lia")
+                (occursin(":refer", head) || occursin(":use", head)) && @test !occursin("dbl", read(res.out, String))
+            end end
+        end
+    end
+
+    @testset "the forms after ns define in its module, not in the includer's" begin
+        mktempdir() do d
+            _wr(d, "main.lia", "(defn before [] 1)\n(ns main)\n(defn after [] 2)\n(def k 7)\n")
+            res = compile_lisp(joinpath(d, "main.lia"); out=joinpath(d, "out", "main.jl"))
+            Lia._isolated_namespaces() do
+                m = Module()
+                Base.include(m, res.out)
+                @test isdefined(m, :before)
+                @test !isdefined(m, :after) && !isdefined(m, :k)
+                nm = Lia.ns_env(:main).mod
+                @test Base.invokelatest(Base.invokelatest(getproperty, nm, :after)) == 2
+                @test Base.invokelatest(getproperty, nm, :k) == 7
+            end
+        end
+    end
+
+    @testset "a file loaded after ns defines in that namespace" begin
+        mktempdir() do d
+            _wr(d, "part.lia", "(defn part-fn [] 5)\n(ns part-ns)\n(defn hidden [] 6)\n")
+            _wr(d, "main.lia", "(ns main)\n(load \"part\")\n(println (part-fn))\n(println (part-ns/hidden))\n")
+            _same(d; main="main.lia")
+        end
+    end
+
+    @testset "several ns and in-ns in a file" begin
+        mktempdir() do d
+            _wr(d, "main.lia", """
+                (ns one)
+                (defn f [] 1)
+                (ns two (:require [one :as o]))
+                (defn g [] (+ 10 (one/f)))
+                (in-ns 'one)
+                (defn h [] (+ 100 (f)))
+                (in-ns 'two)
+                (println (g) (one/h))
+                """)
+            _same(d; main="main.lia")
+        end
+    end
+
+    @testset "a library with forms before its ns runs them apart from the includer" begin
+        mktempdir() do d
+            _wr(d, "util.lia", "(defn stray [] 1)\n(ns util)\n(defn f [] 2)\n")
+            _wr(d, "main.lia", "(ns main (:require [util :as u]))\n(println (u/f))\n")
+            res = _same(d; main="main.lia")
+            m = Module()
+            Lia._isolated_namespaces(() -> Base.include(m, res.out))
+            @test !isdefined(m, :stray)
+        end
+    end
+
+    @testset ":require-jl, then Julia names after the ns" begin
+        mktempdir() do d
+            _wr(d, "main.lia", "(ns main (:require-jl [Statistics :refer [mean]]))\n(println (mean [1 2 3 6]))\n")
+            res = _same(d; main="main.lia")
+            @test Lia._isolated_namespaces(() -> _aot_out(res.out)) == "3.0\n"
+        end
+    end
+
+    @testset "runtime eval and quoted data inside a namespace" begin
+        mktempdir() do d
+            _wr(d, "main.lia", "(ns main)\n(defn f [] '(a (b c) 1))\n(println (f) (eval '(+ 1 2)))\n")
+            _same(d; main="main.lia")
+        end
+    end
+
+    @testset "two namespaces that require each other load, as in the interpreter" begin
+        mktempdir() do d
+            _wr(d, "a.lia", "(ns a (:require [b :as b]))\n(println \"a\")\n(defn fa [] 1)\n")
+            _wr(d, "b.lia", "(ns b (:require [a :as a]))\n(println \"b\")\n(defn fb [] 2)\n")
+            _wr(d, "main.lia", "(ns main (:require [a :as a]))\n(println (a/fa))\n")
+            _same(d; main="main.lia")
+            @test Lia._isolated_namespaces(() -> _aot_out(joinpath(d, "out", "main.jl"))) == "b\na\n1\n"
+        end
+    end
+
     @testset "errors in :require are clear and write nothing" begin
         mktempdir() do d
             _wr(d, "main.lia", "(ns main (:require nowhere))\n")
@@ -165,9 +286,9 @@ end
             @test err isa Lia.FileError
             @test occursin("did not define the namespace wrong", sprint(showerror, err.inner))
 
-            _wr(d, "ca.lia", "(ns ca (:require cb))\n")
-            _wr(d, "cb.lia", "(ns cb (:require ca))\n")
-            _wr(d, "main.lia", "(ns main (:require ca))\n")
+            _wr(d, "ca.lia", "(require 'cb)\n")
+            _wr(d, "cb.lia", "(require 'ca)\n")
+            _wr(d, "main.lia", "(require 'ca)\n")
             err = _compile_err(d)
             @test err isa Lia.FileError
             @test occursin("cycle", sprint(showerror, err.inner))

@@ -7,6 +7,14 @@
 # compiled beforehand (dependency order); a `(load ...)` outside the top level is still
 # resolved at run time (`include_lisp`).
 #
+# Namespaces: the compiler follows `ns`/`in-ns` as the loaders do. The libraries of `:require`,
+# `:use` and a top-level `(require ...)` are compiled to a .jl of their own and included before
+# the form that needs them. The forms after an `ns` are evaluated by the .jl in the module that
+# `Lia.ns_env` holds for the namespace (`_aot_eval`), and a reference to another namespace's module
+# becomes a lookup by name (`_portable`), so the .jl needs neither the registry of the compiler
+# nor the .lia files. `compile_lisp` runs on an empty registry; `compile_inline` (include_lisp)
+# has no registry at load time and keeps defining in its module.
+#
 # Invalidation: the header of each .jl stores the hash of the .lisp files it depends on; if
 # nothing changed, nothing is read or compiled. Otherwise the graph is recompiled (the working
 # env needs the macros) and only the .jl whose text changed is rewritten.
@@ -45,10 +53,29 @@ function _reify(v)
     v
 end
 
+# Name of the namespace whose module is `m`, or nothing.
+function _ns_of(m::Module)
+    for (n, e) in NAMESPACES
+        e.mod === m && return n
+    end
+    nothing
+end
+
+# The module of the namespace `ns` at run time: `Lia.ns_env(:ns).mod`.
+_ns_mod_expr(ns::Symbol) = Expr(:., Expr(:call, _R(@__MODULE__, :ns_env), QuoteNode(ns)), QuoteNode(:mod))
+
 # Replaces, in the emitted Expr, what `show` does not reproduce: quoted literals containing a
-# form, the CEnv and the Module of the working env (they become those of the loaded module).
+# form, the CEnv and the Module of the working env (they become those of the loaded module), and
+# the modules of other namespaces (`u/f`: they are looked up by name when the .jl loads).
 function _portable(x, mod::Module)
     x === mod && return :(@__MODULE__)
+    if x isa Module
+        ns = _ns_of(x)
+        ns === nothing || return _ns_mod_expr(ns)
+    end
+    if x isa GlobalRef && x.mod !== mod && _ns_of(x.mod) !== nothing
+        return Expr(:., _ns_mod_expr(_ns_of(x.mod)), QuoteNode(x.name))
+    end
     x isa CEnv && return Expr(:call, _R(@__MODULE__, :CEnv), :(@__MODULE__), Expr(:call, :(Dict{Symbol,Any})),
                               Expr(:call, :(Set{Symbol})), Expr(:call, :(Set{Symbol})),
                               Expr(:call, :(Dict{Symbol,Any})), Expr(:call, :(Dict{Symbol,Int})),
@@ -60,6 +87,19 @@ function _portable(x, mod::Module)
     end
     x isa Expr || return x
     Expr(x.head, map(a -> _portable(a, mod), x.args)...)
+end
+
+# What a compiled .jl does with a form that follows `(ns x)`: evaluates its text in the module of
+# `x` (the one the namespace registry holds, which `ns` created when the .jl loaded). The form
+# refers to `Lia.…`, so the module gets the binding.
+function _aot_eval(ns::Symbol, text::AbstractString)
+    mod = ns_env(ns).mod
+    isdefined(mod, :Lia) || Core.eval(mod, :(const Lia = $(@__MODULE__)))
+    v = nothing
+    for e in Meta.parseall(text).args
+        e isa LineNumberNode || (v = Core.eval(mod, e))
+    end
+    v
 end
 
 _is_load(f) =_islist(f) && length(f.args) == 2 && f.args[1] === :load && f.args[2] isa AbstractString
@@ -109,16 +149,85 @@ function _required_libs(f)
     libs
 end
 
-# The `include` of `depout` (the .jl of a file) from `out`, relative to where `out` is.
-_include_expr(depout::String, out::String) =
-    Expr(:call, _R(Base, :include), :(@__MODULE__), Expr(:call, :joinpath, :(@__DIR__), relpath(depout, dirname(out))))
+# What the .jl runs instead of the `ns` or `require` form `f`. A macro that a `:refer` brings in
+# is already expanded when the .jl is written and does not exist when it loads; `:refer :all` and
+# `:use` take the names from the registry of the compiler, which the .jl does not have. Both
+# become an explicit list of the names that are not macros. `f` itself if there is nothing to change.
+function _pin_refers(f)
+    _islist(f) && !isempty(f.args) || return f
+    h = f.args[1]
+    if h === :require
+        rest = map(s -> _pin_spec(s, false), f.args[2:end])
+        return all(rest .=== f.args[2:end]) ? f : Expr(:list, h, rest...)
+    elseif h === :ns && length(f.args) >= 2
+        rest = map(_pin_clause, f.args[3:end])
+        return all(rest .=== f.args[3:end]) ? f : Expr(:list, h, f.args[2], rest...)
+    end
+    f
+end
+
+function _pin_clause(c)
+    _islist(c) && !isempty(c.args) && _kw(c.args[1]) in (:require, :use) || return c
+    use = _kw(c.args[1]) === :use
+    specs = map(s -> _pin_spec(s, use), c.args[2:end])
+    !use && all(specs .=== c.args[2:end]) ? c : Expr(:list, use ? QuoteNode(:require) : c.args[1], specs...)
+end
+
+# The names `from` brings in unqualified with `:refer :all`, as `_require_spec!` takes them, but the
+# macros.
+_plain_names(from::CEnv) =
+    sort!(Symbol[n for n in from.globals if !startswith(String(n), "__") && !haskey(from.macros, n)])
+
+# `lib`, `[lib :as a :refer [x y]]` or `[lib :refer :all]` (quoted or not) with the `:refer` pinned.
+function _pin_spec(s, use::Bool)
+    v = _ns_unquote(s)
+    lib, opts = v isa AbstractVector && !isempty(v) ? (v[1], v[2:end]) : (v, Any[])
+    lib isa Symbol && iseven(length(opts)) || return s
+    from = get(NAMESPACES, lib, nothing)
+    from === nothing && return s
+    out = Any[lib]
+    changed = use
+    referred = false
+    for i in 1:2:length(opts)
+        k, val = opts[i], opts[i+1]
+        if _kw(k) === :refer
+            referred = true
+            if _kw(val) === :all
+                val = _plain_names(from)
+                changed = true
+            elseif val isa AbstractVector
+                kept = filter(n -> !(n isa Symbol && haskey(from.macros, n)), val)
+                changed |= length(kept) != length(val)
+                val = kept
+            end
+        end
+        push!(out, k, val)
+    end
+    use && !referred && push!(out, QuoteNode(:refer), _plain_names(from))
+    changed || return s
+    s isa Expr && s.head === :quote ? Expr(:quote, out) : out
+end
+
+# The `include` of `depout` (the .jl of a file) from `out` into the module `into`, relative to where `out` is.
+_include_expr(depout::String, out::String, into) =
+    Expr(:call, _R(Base, :include), into, Expr(:call, :joinpath, :(@__DIR__), relpath(depout, dirname(out))))
 
 # Compiles the libraries `f` requires, each to its own .jl, and adds their `include` to `body`
 # (before `f` itself, which finds the namespaces registered). As `require`, a namespace that is
-# already loaded is not loaded again, and a library starts in an environment of its own.
+# already loaded is not loaded again, and a library starts in an environment of its own. As `ns`,
+# the namespace `f` names is registered before its libraries load, so that two namespaces can
+# require each other.
 function _compile_requires!(ctx::AotCtx, real::String, f, out::String, srcs::Vector{String}, body::Vector{String})
+    nsname = _islist(f) && length(f.args) >= 2 && f.args[1] === :ns && f.args[2] isa Symbol ? f.args[2] : nothing
+    registered = false
     for lib in _required_libs(f)
         haskey(NAMESPACES, lib) && continue
+        if nsname !== nothing && !registered
+            ns_env(nsname)
+            push!(body, string(Expr(:call, _R(@__MODULE__, :ns_env), QuoteNode(nsname))))
+            registered = true
+            haskey(NAMESPACES, lib) && continue
+        end
         push!(LOADING, real)   # a library is searched from the folder of the file that requires it
         path = try _ns_file_or_throw(lib) finally pop!(LOADING) end
         dep = realpath(path)
@@ -129,7 +238,8 @@ function _compile_requires!(ctx::AotCtx, real::String, f, out::String, srcs::Vec
         haskey(NAMESPACES, lib) ||
             throw(CompileError("require: $(basename(path)) did not define the namespace $lib (it starts with `(ns $lib)`?)"))
         append!(srcs, ctx.deps[dep])
-        push!(body, string(_include_expr(depout, out)))
+        # a library runs in a module of its own until its `ns`, as in `require`
+        push!(body, string(_include_expr(depout, out, Expr(:call, :Module, QuoteNode(:user_file)))))
     end
 end
 
@@ -144,6 +254,7 @@ function _compile_file!(ctx::AotCtx, path::String, out::String)
     srcs = String[real]
     body = String[]
     env0 = ctx.env   # the namespace this file starts in; it is back in place when the file ends
+    ns = nothing     # the namespace the file switched to with ns/in-ns: its forms go to that module
     try
         r = PosReader(IOBuffer(read(path, String)))
         while true
@@ -159,13 +270,26 @@ function _compile_file!(ctx::AotCtx, path::String, out::String)
                     dep === nothing && throw(CompileError("load: file not found: $(f.args[2]) (searched in $dir)"))
                     depout = _compile_file!(ctx, dep, _out_path(ctx, realpath(dep)))
                     append!(srcs, ctx.deps[realpath(dep)])
-                    ctx.inline ? append!(body, ctx.bodies[realpath(dep)]) : push!(body, string(_include_expr(depout, out)))
+                    if ctx.inline
+                        append!(body, ctx.bodies[realpath(dep)])
+                    else
+                        push!(body, string(_include_expr(depout, out, ns === nothing ? :(@__MODULE__) : _ns_mod_expr(ns))))
+                    end
                 else
                     ctx.inline ? _check_no_require(f) : _compile_requires!(ctx, real, f, out, srcs, body)
                     ex = compile_form(f, ctx.env)
                     Base.invokelatest(Core.eval, ctx.env.mod, ex)
-                    push!(body, string(Base.remove_linenums!(_portable(ex, ctx.env.mod))))
-                    ctx.inline || (ctx.env = next_env(f, ctx.env))   # after (ns x) the forms are compiled in x; include_lisp keeps defining in its module
+                    f2 = ctx.inline ? f : _pin_refers(f)
+                    text = string(Base.remove_linenums!(_portable(f2 === f ? ex : compile_form(f2, ctx.env), ctx.env.mod)))
+                    push!(body, ns === nothing ? text :
+                                string(Expr(:call, _R(@__MODULE__, :_aot_eval), QuoteNode(ns), text)))
+                    if !ctx.inline   # after (ns x) the forms are compiled in x; include_lisp keeps defining in its module
+                        nxt = next_env(f, ctx.env)
+                        if nxt !== ctx.env
+                            ns = _ns_of(nxt.mod)
+                            ctx.env = nxt
+                        end
+                    end
                 end
             catch e
                 e isa InterruptException && rethrow()
